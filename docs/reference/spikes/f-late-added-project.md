@@ -34,7 +34,10 @@ Every statement below is one of these:
 |---|---|---|
 | 18.0.41.39415 (the compile floor) | Windows 11 locally; Windows, Ubuntu and macOS in CI | as below |
 | 18.1.43.24897 (the newest stable) | Windows 11 locally; Ubuntu in CI | the same |
-| 30.0.47.38153-beta | Windows 11 locally; Ubuntu in CI | the same, except for two references to one app ID |
+| 18.0.41.62505 and 18.0.43.1464 | Ubuntu in CI | the same |
+| 30.0.42.11883-beta to 30.0.47.38153-beta, all seven | Ubuntu in CI, the last one also on Windows 11 locally | the same, except for two references to one app ID |
+
+The matrix runs the build made at the floor with the three DevTools DLLs of each version.
 
 Code: `FileBasedWorkspace.cs` and `Workspace.cs` are identical at `v18.0.41.39415` and `v30.0.47.38153-prerelease`, and `Solution.cs` differs only in an external reference loader and one null check.
 
