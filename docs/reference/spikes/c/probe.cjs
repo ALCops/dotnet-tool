@@ -1,7 +1,8 @@
 // Fixture of spike c (../c-agent-launch-environment.md). Not shipped.
 //
 // The smallest stdio MCP server that shows what an agent gives the servers it starts: the working
-// directory, PATH, the DOTNET_* variables, the names of all variables, the executable and the arguments.
+// directory, PATH, the DOTNET_* variables, CLAUDE_PROJECT_DIR, the names of all variables, the executable
+// and the arguments. The log also gets the client's name and version and its protocol version.
 // Register it as
 //   node <absolute path>/probe.cjs <label>
 // It has one tool, `probe`, that returns the facts. It also appends them to a log file when it starts,
@@ -18,12 +19,17 @@ const readline = require('node:readline');
 
 const logFile = process.env.SPIKE_C_LOG || path.join(os.tmpdir(), 'spike-c', 'probe.log');
 
+// Windows and macOS ignore case in paths by default. path.resolve removes trailing separators.
+const ignoreCase = process.platform === 'win32' || process.platform === 'darwin';
+const comparable = (folder) => ignoreCase ? path.resolve(folder).toLowerCase() : path.resolve(folder);
+const toolsFolder = comparable(path.join(os.homedir(), '.dotnet', 'tools'));
+
 const facts = {
   label: process.argv[2] ?? null,
   cwd: process.cwd(),
   toolsFolderOnPath: (process.env.PATH ?? '')
     .split(path.delimiter)
-    .some((entry) => path.resolve(entry) === path.join(os.homedir(), '.dotnet', 'tools')),
+    .some((entry) => comparable(entry) === toolsFolder),
   PATH: process.env.PATH ?? null,
   dotnet: Object.fromEntries(Object.entries(process.env).filter(([name]) => /^DOTNET_/i.test(name))),
   projectDir: process.env.CLAUDE_PROJECT_DIR ?? null,
