@@ -49,9 +49,9 @@ public sealed class DependencySymbolsSpikeTests : IDisposable
         AssertGap(compiler, tool,
             onlyInTool:
             [
-                new("ConsumerMgt.al", 5, 26, "AL0185"),
-                new("ConsumerMgt.al", 6, 24, "AL0185"),
-                new("ConsumerTableExt.al", 1, 51, "AL0247"),
+                new("ConsumerMgt.al", 5, 26, "error", "AL0185"),
+                new("ConsumerMgt.al", 6, 24, "error", "AL0185"),
+                new("ConsumerTableExt.al", 1, 51, "error", "AL0247"),
             ],
             parity: "the references of app.json are declared, so the tool reports no missing symbol.");
     }
@@ -116,7 +116,7 @@ public sealed class DependencySymbolsSpikeTests : IDisposable
     [AlCompilerFact]
     public Task Today_PreprocessorSymbolsAreIgnored() =>
         AssertOptionGapAsync("preprocessorSymbols",
-            onlyInCompiler: [new("PreprocessorSymbols.al", 8, 26, "AL0432")],
+            onlyInCompiler: [new("PreprocessorSymbols.al", 8, 26, "warning", "AL0432")],
             parity: "the code inside '#if SPIKE_SYMBOL' is compiled, so its warning is reported.");
 
     [AlCompilerFact]
@@ -136,21 +136,21 @@ public sealed class DependencySymbolsSpikeTests : IDisposable
         var result = await GetFixesAsync(project, onOwnTable);
 
         Assert.True(result.IsError != true,
-            $"WP04 parity: get_fixes has no fix for {onOwnTable}, because app.json suppresses the rule. " +
-            "If it returns an error now, assert that error here.");
+            $"WP04 parity: get_fixes answers NotFound / NoDiagnosticAtPosition for {onOwnTable}, because app.json " +
+            "suppresses the rule. If it does now, assert that error here.");
         Assert.NotEmpty(ToolResultAssert.OkAs<GetFixesResult>(result).Fixes);
     }
 
     [AlCompilerFact]
     public Task Today_RuntimeIsIgnored() =>
         AssertOptionGapAsync("runtime",
-            onlyInCompiler: [new("Runtime.al", 5, 14, "AL0666")],
+            onlyInCompiler: [new("Runtime.al", 5, 14, "error", "AL0666")],
             parity: "syntax newer than the app's runtime is an error.");
 
     [AlCompilerFact]
     public Task Today_FeaturesAreIgnored() =>
         AssertOptionGapAsync("features",
-            onlyInCompiler: [ImplicitWith with { Id = "AL0118" }],
+            onlyInCompiler: [ImplicitWith with { Severity = "error", Id = "AL0118" }],
             onlyInTool: [ImplicitWith],
             parity: "with NoImplicitWith the bare field name is an error, not the implicit-with warning.");
 
@@ -170,20 +170,35 @@ public sealed class DependencySymbolsSpikeTests : IDisposable
         foreach (var (property, value) in OptionsUnderTest)
         {
             var project = CreateOptionsProject(property, value);
-            var session = await _sessions.GetOrLoadProjectAsync(project, _cts.Token);
-
-            var manifest = ReadManifest(project).AppManifest;
-            var withOptions = session.Workspace.CurrentSolution
-                .WithProjectCompilationOptions(session.ProjectId, new CompilationOptions()
-                    .WithManifestOptions(manifest)
-                    .WithMergedWarningSuppressions(manifest.SuppressWarnings))
-                .WithProjectParseOptions(session.ProjectId, ParseOptions.Default
-                    .WithManifestOptions(manifest, includeRuntimeVersion: true));
-            Assert.True(session.Workspace.TryApplyChanges(withOptions));
+            await ApplyManifestOptionsAsync(project);
 
             AssertAgrees(await CompileAsync(project), await ToolDiagnosticsAsync(project),
                 $"with the manifest options applied for '{property}'");
         }
+    }
+
+    /// <summary>
+    /// The same mapping seen through <c>get_fixes</c>: the counterpart of
+    /// <see cref="Today_GetFixesOffersAFixForARuleInSuppressWarnings"/>. Holds before and after WP04.
+    /// </summary>
+    [AlCompilerFact]
+    public async Task ApplyingTheManifestOptionsIsEnoughForGetFixesToHonourSuppressWarnings()
+    {
+        var project = await CreateDependencyConsumerAsync();
+        var (_, onOwnTable) = await CompileUseValidateAsync(project);
+
+        // Control: the fix is there until the rule is suppressed, so the error below is the suppression
+        // and not the analyzer set-up.
+        var before = await GetFixesAsync(project, onOwnTable);
+        Assert.NotEmpty(ToolResultAssert.OkAs<GetFixesResult>(before).Fixes);
+
+        SetAppJson(project, "suppressWarnings", $"[\"{UseValidate}\"]");
+        Assert.Empty(await CompileAsync(project, UseValidateAnalyzer));
+        await ApplyManifestOptionsAsync(project);
+
+        var result = await GetFixesAsync(project, onOwnTable);
+
+        ToolResultAssert.Error(result, "NotFound", "NoDiagnosticAtPosition");
     }
 
     private static readonly IReadOnlyDictionary<string, string> OptionsUnderTest = new Dictionary<string, string>
@@ -195,8 +210,8 @@ public sealed class DependencySymbolsSpikeTests : IDisposable
         ["target"] = "\"OnPrem\"",
     };
 
-    private static readonly ReportedDiagnostic ObsoleteCall = new("SuppressWarnings.al", 7, 26, "AL0432");
-    private static readonly ReportedDiagnostic ImplicitWith = new("Features.al", 7, 9, "AL0604");
+    private static readonly ReportedDiagnostic ObsoleteCall = new("SuppressWarnings.al", 7, 26, "warning", "AL0432");
+    private static readonly ReportedDiagnostic ImplicitWith = new("Features.al", 7, 9, "warning", "AL0604");
 
     // --- Plumbing --------------------------------------------------------------------------------
 
@@ -256,6 +271,21 @@ public sealed class DependencySymbolsSpikeTests : IDisposable
         $"Only al compile reports: [{string.Join("; ", onlyInCompiler)}]\n" +
         $"Only the tool reports:   [{string.Join("; ", onlyInTool)}]";
 
+    /// <summary>Sets the options of app.json on the loaded project, with the compiler's own manifest helpers.</summary>
+    private async Task ApplyManifestOptionsAsync(string project)
+    {
+        var session = await _sessions.GetOrLoadProjectAsync(project, _cts.Token);
+
+        var manifest = ReadManifest(project).AppManifest;
+        var withOptions = session.Workspace.CurrentSolution
+            .WithProjectCompilationOptions(session.ProjectId, new CompilationOptions()
+                .WithManifestOptions(manifest)
+                .WithMergedWarningSuppressions(manifest.SuppressWarnings))
+            .WithProjectParseOptions(session.ProjectId, ParseOptions.Default
+                .WithManifestOptions(manifest, includeRuntimeVersion: true));
+        Assert.True(session.Workspace.TryApplyChanges(withOptions));
+    }
+
     private async Task AssertOptionGapAsync(
         string property,
         string parity,
@@ -271,8 +301,8 @@ public sealed class DependencySymbolsSpikeTests : IDisposable
     private async Task<(ReportedDiagnostic OnDependency, ReportedDiagnostic OnOwnTable)> CompileUseValidateAsync(string project)
     {
         var reported = await CompileAsync(project, UseValidateAnalyzer);
-        var onDependency = new ReportedDiagnostic("ConsumerMgt.al", 8, 25, UseValidate);
-        var onOwnTable = new ReportedDiagnostic("ConsumerMgt.al", 15, 23, UseValidate);
+        var onDependency = new ReportedDiagnostic("ConsumerMgt.al", 8, 25, "warning", UseValidate);
+        var onOwnTable = new ReportedDiagnostic("ConsumerMgt.al", 15, 23, "warning", UseValidate);
         Assert.Equal([onDependency, onOwnTable], reported);
         return (onDependency, onOwnTable);
     }

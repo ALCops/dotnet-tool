@@ -4,8 +4,8 @@ using Xunit.Sdk;
 namespace ALCops.Mcp.Tests.Spikes;
 
 /// <summary>
-/// The comparison the spike tests rest on: a failed <c>alc</c> run and a difference in count or folder
-/// must not pass for agreement.
+/// The comparison the spike tests rest on: a failed <c>alc</c> run and a difference in count, folder
+/// or severity must not pass for agreement.
 /// </summary>
 public sealed class SpikeComparisonTests
 {
@@ -26,7 +26,7 @@ public sealed class SpikeComparisonTests
     {
         var output = $"{InProject("A.al")}(1,2): error AL0118: Missing.\n";
 
-        Assert.Equal([new("A.al", 1, 2, "AL0118")], AlCompiler.ParseOutput(Project, exitCode: 1, output));
+        Assert.Equal([new("A.al", 1, 2, "error", "AL0118")], AlCompiler.ParseOutput(Project, exitCode: 1, output));
     }
 
     [Fact]
@@ -40,10 +40,10 @@ public sealed class SpikeComparisonTests
 
         Assert.Equal(
             [
-                new("", 0, 0, "AL1000"),
-                new("", 0, 0, "AL1000"),
-                new("Src/A/Same.al", 1, 2, "AL0432"),
-                new("Src/B/Same.al", 1, 2, "AL0432"),
+                new("", 0, 0, "warning", "AL1000"),
+                new("", 0, 0, "warning", "AL1000"),
+                new("Src/A/Same.al", 1, 2, "warning", "AL0432"),
+                new("Src/B/Same.al", 1, 2, "warning", "AL0432"),
             ],
             AlCompiler.ParseOutput(Project, exitCode: 0, output));
     }
@@ -51,21 +51,34 @@ public sealed class SpikeComparisonTests
     [Fact]
     public void AssertAgrees_FailsOnADifferenceInCount_WithoutNamingWp04()
     {
-        ReportedDiagnostic diagnostic = new("A.al", 1, 2, "AL0432");
+        ReportedDiagnostic diagnostic = new("A.al", 1, 2, "warning", "AL0432");
 
         var failure = Assert.ThrowsAny<XunitException>(() =>
             DependencySymbolsSpikeTests.AssertAgrees([diagnostic, diagnostic], [diagnostic], "in this test"));
 
         Assert.Contains("The tool and al compile differ in this test.", failure.Message, StringComparison.Ordinal);
-        Assert.Contains("Only al compile reports: [A.al(1,2): AL0432]", failure.Message, StringComparison.Ordinal);
+        Assert.Contains("Only al compile reports: [A.al(1,2): warning AL0432]", failure.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("WP04", failure.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AssertAgrees_FailsOnADifferenceInSeverity()
+    {
+        var compiler = AlCompiler.ParseOutput(Project, exitCode: 1, $"{InProject("A.al")}(1,2): error AL0432: Obsolete.\n");
+        ReportedDiagnostic tool = new("A.al", 1, 2, "warning", "AL0432");
+
+        var failure = Assert.ThrowsAny<XunitException>(() =>
+            DependencySymbolsSpikeTests.AssertAgrees(compiler, [tool], "in this test"));
+
+        Assert.Contains("Only al compile reports: [A.al(1,2): error AL0432]", failure.Message, StringComparison.Ordinal);
+        Assert.Contains("Only the tool reports:   [A.al(1,2): warning AL0432]", failure.Message, StringComparison.Ordinal);
     }
 
     [Fact]
     public void AssertGap_FailsWithTheWp04Outcome_WhenTheGapIsClosed()
     {
         var failure = Assert.ThrowsAny<XunitException>(() =>
-            DependencySymbolsSpikeTests.AssertGap([], [], onlyInTool: [new("A.al", 1, 2, "AL0432")], parity: "it agrees."));
+            DependencySymbolsSpikeTests.AssertGap([], [], onlyInTool: [new("A.al", 1, 2, "warning", "AL0432")], parity: "it agrees."));
 
         Assert.Contains("WP04 parity: it agrees.", failure.Message, StringComparison.Ordinal);
     }

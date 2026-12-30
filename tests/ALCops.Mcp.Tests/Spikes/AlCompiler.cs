@@ -12,10 +12,11 @@ namespace ALCops.Mcp.Tests.Spikes;
 /// One reported diagnostic, reduced to what the compiler's text output and the tool's own compilation
 /// both give. <see cref="File"/> is relative to the project folder, with forward slashes.
 /// <see cref="Line"/> and <see cref="Column"/> are 1-based; 0 when there is no location.
+/// <see cref="Severity"/> is the word <c>alc</c> prints: <c>error</c> or <c>warning</c>.
 /// </summary>
-internal sealed record ReportedDiagnostic(string File, int Line, int Column, string Id)
+internal sealed record ReportedDiagnostic(string File, int Line, int Column, string Severity, string Id)
 {
-    public override string ToString() => $"{File}({Line},{Column}): {Id}";
+    public override string ToString() => $"{File}({Line},{Column}): {Severity} {Id}";
 
     /// <summary>The errors and warnings of an in-process compilation, in the shape of the compiler's output.</summary>
     public static IReadOnlyList<ReportedDiagnostic> From(string projectPath, IEnumerable<Diagnostic> diagnostics) =>
@@ -30,6 +31,7 @@ internal sealed record ReportedDiagnostic(string File, int Line, int Column, str
             .OrderBy(d => d.File, StringComparer.Ordinal)
             .ThenBy(d => d.Line)
             .ThenBy(d => d.Column)
+            .ThenBy(d => d.Severity, StringComparer.Ordinal)
             .ThenBy(d => d.Id, StringComparer.Ordinal),
     ];
 
@@ -39,14 +41,16 @@ internal sealed record ReportedDiagnostic(string File, int Line, int Column, str
 
     private static ReportedDiagnostic From(string projectPath, Diagnostic diagnostic)
     {
+        var severity = diagnostic.Severity == DiagnosticSeverity.Error ? "error" : "warning";
         if (!diagnostic.Location.IsInSource)
-            return new ReportedDiagnostic("", 0, 0, diagnostic.Id);
+            return new ReportedDiagnostic("", 0, 0, severity, diagnostic.Id);
 
         var span = diagnostic.Location.GetLineSpan();
         return new ReportedDiagnostic(
             RelativeFile(projectPath, span.Path),
             span.StartLinePosition.Line + 1,
             span.StartLinePosition.Character + 1,
+            severity,
             diagnostic.Id);
     }
 }
@@ -121,6 +125,7 @@ internal static partial class AlCompiler
         match.Groups["path"] is { Success: true } path ? ReportedDiagnostic.RelativeFile(projectPath, path.Value) : "",
         ToInt(match.Groups["line"]),
         ToInt(match.Groups["column"]),
+        match.Groups["severity"].Value,
         match.Groups["id"].Value);
 
     private static int ToInt(Group group) =>
