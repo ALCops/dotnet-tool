@@ -69,7 +69,7 @@ alcops download --output <dir> (--tfm <tfm> | --detect-using <input> [--detect-f
 | An option takes the next argument whatever it is: `--output --tfm net8.0` writes to a folder named `--tfm` | Measured |
 | `download` ignores unknown options and extra arguments, and `detect-tfm` ignores whatever follows its input | Measured |
 | Where `detect-tfm` expects its input, an unknown option is the input: `detect-tfm marketplace --foo` fails with `Version --foo not found on VS Marketplace`, and `compiler-path --foo` looks for a folder named `--foo` | Measured |
-| Of a repeated option, the first counts | Code: `cli.ts` |
+| Of a repeated option, the first counts | Measured |
 | The package reads no environment variables of its own. The temporary folder comes from the OS | Code: `src/` |
 
 ## The network
@@ -127,7 +127,10 @@ Details that a port can miss:
 - In the VSIX, `extension/bin/` is tried first and `extension/bin/Analyzers/` second, by exact path.
 - Any failure in step 1 leads to step 2, an unreachable host too. In step 2 only a failed download leads on. A `core` without the VSIX or the DLL is an error (Code).
 - The query string goes along to `core` and to the built `platform` URL (Measured), but not to a relative `platformUrl` from the manifest (Code).
-- The full URL, query string included, is part of `details` and of the debug log. **A token in the URL ends up in the output** (Code).
+- **A token in the URL ends up in the output**, because the full URL, query string included, is part of:
+  - `details`, by every route except a relative `platformUrl` (Code: `detectors/bc-artifact.ts`).
+  - The log. `detect-tfm` shows it, and the targets of redirects, only with `--verbose`. `download` always logs the input of `--detect-using` (Code: `detectors/bc-artifact.ts`, `bc-artifact-url.ts`, `http-range.ts`, `download/download-command.ts`).
+  - Errors and warnings: `Invalid BC artifact URL format: … URL: <url>` (Measured), and `HTTP <status> for <url>`, which is the error for `platform` and is inside the `[warn] Manifest not available (…)` line for the manifest (Code: `http-range.ts`). `bc-artifact-url.ts` builds the same message for `core`, but the detector drops it (Code).
 
 **What the artifacts hold** (Measured, `w1`, for the minors 0 and 5 of each major, the newest build of each in Microsoft's index):
 
@@ -375,15 +378,31 @@ ALCops 1.4.1 has `net10.0`, `net8.0` and `netstandard2.1` (Measured). Code: `dow
 |---|---|---|
 | `net8.0`, `net10.0` | the same | |
 | `net9.0` | `net10.0` | Higher than asked, while `net8.0` is there |
+| `net3.1` | `net8.0` | Higher than asked. This is what detection gives for a .NET Core 3.1 DLL (Code: `binary-tfm.ts`) |
 | `net4.8` | `net8.0` | For the .NET Framework |
 | `net4.7.2` | `netstandard2.1` | Three parts, so only step 2.2 applies |
+| `net48` | `netstandard2.1` | No dot, so step 2.2 too |
 | `netcoreapp3.1` | `netstandard2.1` | Step 2.2 too |
 | `netstandard2.0` | `netstandard2.1` | |
 | `garbage` | error | |
 
 Another folder than asked gives `[warn] Exact TFM '<asked>' not found in package, using fallback: <used>`, and no other sign than `tfm` in the output.
 
-`TargetFrameworkMoniker.FindBestLibFolder` in this repository says that it ports this function "exactly". It doesn't. For `net<major>.0` it only goes down, so `net9.0` gives `net8.0`, and it finds nothing for `net4.8`, `net4.7.2` and `netcoreapp3.1`. For `netstandard` it does go up, as this function does: `netstandard2.0` gives `netstandard2.1` (Code: `src/ALCops.Mcp/Services/TargetFrameworkMoniker.cs`).
+`TargetFrameworkMoniker.FindBestLibFolder` in this repository says that it ports this function "exactly". It doesn't. Both functions ran with the same targets and folders (Measured; `src/ALCops.Mcp/Services/TargetFrameworkMoniker.cs`):
+
+| Target | Folders | `findMatchingTfmFolder` | `FindBestLibFolder` |
+|---|---|---|---|
+| `net9.0` | as in 1.4.1 | `net10.0` | `net8.0`: it only goes down |
+| `net5.0`, `net6.0`, `net7.0` | as in 1.4.1 | `net10.0` | `netstandard2.1` |
+| `net3.1` | as in 1.4.1 | `net8.0` | nothing |
+| `netcoreapp3.1` | as in 1.4.1 | `netstandard2.1` | nothing |
+| `net4.8` | as in 1.4.1 | `net8.0` | nothing |
+| `net4.7.2` | as in 1.4.1 | `netstandard2.1` | nothing |
+| `net48`, `net472` | as in 1.4.1 | `netstandard2.1` | `net10.0`: it reads 48 and 472 as the major |
+| `netstandard2.0` | as in 1.4.1 | `netstandard2.1` | `netstandard2.1` |
+| `netstandard2.0` | only `netstandard1.0` | nothing | `netstandard1.0`: it compares the minor and ignores the major |
+
+So for `netstandard` it goes up as this function does only while all `netstandard` folders have the major of the target. That holds for `ALCops.Analyzers` 1.4.1. It also ignores case, which this function doesn't: it accepts `NET8.0` for `net8.0` (Measured).
 
 ### Files and output
 
@@ -428,13 +447,13 @@ WP12 takes a line for each. **Decided** follows from a record. **Proposed** is f
 | 4 | Runs on Node 20 | Needs .NET 10 | Decided: D5 |
 | 5 | `nuget-devtools` gives `net8.0` for DevTools 18 | `net10.0`, as documented | Proposed |
 | 6 | AL 5 to 12 is `net4.8` | `netstandard2.0` where `Analyzers/` has it, as in 0.1.2 | Proposed |
-| 7 | For a `net<major>.0` target, a higher framework can be chosen | The same or a lower one, then `netstandard2.1`, as `FindBestLibFolder` does. A `netstandard` target keeps the upward match: `netstandard2.0` gets `netstandard2.1` | Proposed |
-| 8 | `net4.x` gets `net8.0` or `netstandard2.1` analyzers | An error that says there are none for it | Proposed |
+| 7 | For a `net<major>.0` target and for `net3.1`, a higher framework can be chosen | The same or a lower one, then `netstandard2.1`. `FindBestLibFolder` does that from `net5.0` up, but not for `net3.1`. A `netstandard` target keeps the upward match within its major: `netstandard2.0` gets `netstandard2.1` | Proposed |
+| 8 | `net4.x`, also typed as `net48`, gets `net8.0` or `netstandard2.1` analyzers | An error that says there are none for it | Proposed |
 | 9 | `--detect-using <folder>` fails | Works, as documented | Proposed |
 | 10 | Different channel names per command, and two meanings of `prerelease` | All names everywhere, the old ones included. WP11 decides whether Marketplace `prerelease` stays "newest pre-release" or becomes "newest of all" | Proposed |
 | 11 | `Server did not return Content-Length header` for an unknown version | An error that names the version or the URL | Proposed |
-| 12 | `--option=value` and unknown options are ignored, or taken as the input of `detect-tfm` | The first works, the second is an error | Proposed: what System.CommandLine 3.0.1 does by default (Measured) |
-| 13 | The query string of an artifact URL is in `details` and the log | Left out | Proposed |
+| 12 | Loose parsing: `--option=value`, unknown options, extra arguments and repeated options are ignored | `--option=value` works, the others are errors, except where [a value is expected](#number-12-parsing) | Proposed: what System.CommandLine 3.0.1 does by default (Measured) |
+| 13 | The query string of an artifact URL, with its token, is in `details`, the log, warnings and errors | Left out of every output: `details`, the log at every level, warnings and errors | Proposed |
 | 14 | No time-out, no retry, no proxy | A time-out, and the proxy of the system | Proposed: `HttpClient` uses `HTTPS_PROXY` by default (Measured) |
 | 15 | The package isn't verified | Its SHA-512 is checked, as the VS Code extension does | Proposed |
 | 16 | `User-Agent` names Node, and only on some requests | Names the tool, on all requests | Proposed |
@@ -443,15 +462,35 @@ WP12 takes a line for each. **Decided** follows from a record. **Proposed** is f
 
 Number 5 costs a pipeline on the `net8.0` compiler of DevTools 18 a `--tfm net8.0`. Copying 0.2.0 instead keeps that pipeline as it is, and keeps giving `net8.0` analyzers to those on the `net10.0` compiler.
 
+### Number 12: parsing
+
+Both sides Measured, System.CommandLine 3.0.1 with its default settings:
+
+| Input | `@alcops/core` 0.2.0 | System.CommandLine |
+|---|---|---|
+| `--tfm=net8.0` | Ignored | Works |
+| An unknown option or an extra argument, for `download` or after the input of `detect-tfm` | Ignored | Error |
+| An unknown option where `detect-tfm` expects its input: `marketplace --foo`, `compiler-path --foo` | The input is `--foo` | **The same**, no error |
+| A repeated option: `--output a --output b` | The first counts | Error: `expects a single argument` |
+| A forgotten value: `--output --tfm net8.0` | The folder is `--tfm`, and the framework `net8.0` | Error, but only because `net8.0` is left over: `--tfm` is still taken as the folder |
+| An unknown option as a value: `--output --foo --tfm net8.0` | The folder is `--foo` | **The same**, no error |
+
+So the default doesn't reject an option name in the place of an input or a value. If WP11 wants an error there too, that takes a custom validator on those arguments and options, for example one that refuses a value starting with `--` (Measured: a validator sees the value and can refuse it). That is a choice of this tool and not the default.
+
 ## For WP11
 
-- **Option names need a decision first.** D27 spells every option without separators, which makes `--detectusing` and `--detectfrom`. ARCHITECTURE section 4 says that the two commands keep the options of `@alcops/core` where possible, which is `--detect-using` and `--detect-from`. Keeping them costs an exception to D27 and to the test that enforces it. Renaming them breaks every existing `download` step.
+- **Option names need a decision first.** D27 spells every option without separators, which makes `--detectusing` and `--detectfrom`. ARCHITECTURE section 4 says that the two commands keep the options of `@alcops/core` where possible, which is `--detect-using` and `--detect-from`. Keeping them costs an exception to D27. Renaming them breaks every existing `download` step.
 - **Exit codes**: D25 has no row for a network failure or an unknown version. Recommended: 2 when the input is wrong or doesn't exist (a folder, a version, an artifact, a DLL that isn't there), 3 when a service can't be reached or answers with an error, 4 for the rest.
 - **The bytes** (Measured with .NET 10.0.16): `JsonSerializerOptions` with `WriteIndented`, `NewLine = "\n"` and `JavaScriptEncoder.UnsafeRelaxedJsonEscaping` gives the same text for ASCII without control characters, for `→` and for most letters, but not for everything. With only `WriteIndented`, `→` and `'` are escaped too and Windows gets CRLF. `assemblyVersion` has to be written when it's `null`.
   - **What still differs** (Measured): that encoder escapes 7,884 code points of the basic plane, U+007F to U+00A0 among them, and every character outside it: an emoji becomes `\uD83D\uDE00`. `JSON.stringify` writes those as they are, and its escapes for control characters are in lower case. So an `--output` path with such a character changes the bytes of `outputDir` and `files`.
   - **Proposed**: a `JavaScriptEncoder` of our own that escapes only `"`, `\` and the characters below U+0020, the way `JSON.stringify` does. A trial of it gave the same text for every Unicode code point (Measured; lone surrogates not tested). It costs a small class with `unsafe` code, because `FindFirstCharacterToEncode` takes a pointer. The alternative is to accept the difference and add it to the list above.
 - **The routes of `bc-artifact`** can disagree (BC 24.5 and 26.5). Keeping the manifest first is cheap and matches 0.2.0. The VSIX first is consistent with on-premises, and costs a download of `core`: 273 to 330 MB for BC 24.5 to 28.5, and 24.5 MB for 29.0 to 29.2 (Measured, see [what the artifacts hold](#detector-bc-artifact)). Test which analyzers the compiler of BC 26 loads before choosing.
-- **`FindBestLibFolder` isn't a port** of `findMatchingTfmFolder`. Differences 7 and 8 make them one function. Otherwise `download` needs its own.
+- **`FindBestLibFolder` isn't a port** of `findMatchingTfmFolder`, and differences 7 and 8 alone don't make them one function. [The table](#choosing-the-folder-in-the-package) has the gaps. Before `download` can use it, it has to:
+  - give `netstandard2.1` for `netcoreapp3.1`, as 0.2.0 does, and for `net3.1` (difference 7), where it finds nothing now;
+  - refuse `net48` and `net472` like `net4.8` (difference 8), where it gives `net10.0` now;
+  - compare the major of `netstandard` too.
+
+  Otherwise `download` needs its own function.
 - **Port the nuget-devtools tests with real paths** (`tools/<tfm>/any/`), or the wrong ranking passes again.
 
 ## The VS Code extension's copy (F24)
