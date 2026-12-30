@@ -76,8 +76,8 @@ WP08, WP09, WP10, WP11 -> WP12 packaging and documentation (spike c)
 
 - **Goal:** the tool's compilation matches the real build.
 - **Inputs:** D12, F7, F12, F13, F15, F21, spike a.
-- **Deliverables:** spike a's test kept as a regression test; one workspace for all projects on `FileBasedWorkspace`; references, compiler and parse options, InternalsVisibleTo and probing paths from app.json; project references between loaded projects; an error on a dependency cycle and a report of duplicate app IDs; a reload when app.json, the package cache or the config changes; the fixture and symbol strategy for the parity tests decided at the start (open question 3).
-- **Acceptance:** the regression test passes; a fixture of two apps, one depending on the other, compiles without missing symbols; a CI job compares the diagnostics with `al compile` on the fixtures.
+- **Deliverables:** [spike a](reference/spikes/a-missing-dependency-symbols.md)'s tests kept as regression tests, with the `Today_*` tests in `tests/ALCops.Mcp.Tests/Spikes/DependencySymbolsSpikeTests.cs` flipped to the parity outcome their messages state; one workspace for all projects on `FileBasedWorkspace`; references, compiler and parse options (`target` included), InternalsVisibleTo and probing paths from app.json; project references between loaded projects; an error on a dependency cycle and a report of duplicate app IDs; a reload when app.json, the package cache or the config changes; the fixture and symbol strategy for the parity tests decided at the start (open question 3).
+- **Acceptance:** the regression tests pass; a fixture of two apps, one depending on the other, compiles without missing symbols; a CI job compares the diagnostics with `al compile` on the fixtures.
 - **Depends on:** WP03, spike a.
 
 ## WP05. Engine split
