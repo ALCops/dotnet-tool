@@ -18,7 +18,12 @@ D12 stands: the compiler's own manifest helpers close every gap found here.
 
 ## Method
 
-The tests are in `tests/ALCops.Mcp.Tests/Spikes/DependencySymbolsSpikeTests.cs` (`dotnet test --filter "Spike=a"`). Each one loads a fixture through `ProjectSessionManager.GetOrLoadProjectAsync`, compiles the same folder with the real compiler, and compares file, line, column and ID of all errors and warnings.
+The tests are in `tests/ALCops.Mcp.Tests/Spikes/DependencySymbolsSpikeTests.cs` (`dotnet test --filter "Spike=a"`). Each one loads a fixture through `ProjectSessionManager.GetOrLoadProjectAsync` and compiles the same folder with the real compiler.
+
+- **The comparison tests** compare all errors and warnings of the two: file (relative to the project), line, column and ID, and how often each is reported.
+- **The `get_fixes` tests** check its answer at the position where `alc` reports the rule. The one that declares the references of app.json also checks that the tool then reports no errors or warnings.
+
+The set-up:
 
 - **The reference is `alc`,** from the same DevTools package. `al compile` passes its arguments straight to it (`CompileCommand` in altool). almcp wasn't used, because WP08 removes it and these tests have to outlive that.
 - **The dependency package is built by the test:** `alc` compiles the fixture `Dependency` into the `.alpackages` of the fixture `DependencyConsumer`. Nothing binary is committed and nothing is downloaded. The fixtures leave `platform` and `application` out of app.json, so they need no Microsoft symbols.
