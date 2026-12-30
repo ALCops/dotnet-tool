@@ -293,12 +293,14 @@ public sealed class LateAddedProjectSpikeTests : IDisposable
         var fails = DevTools.FileMajorPart >= 30;
         Assert.Equal(fails ? internalError : ambiguous, await DiagnosticsAsync(consumer));
 
-        // AL0999 is any internal error, so the message has to say that it's the one of the duplicate app id.
+        // AL0999 is any internal error, and any dictionary can have a duplicate key, so the message has to
+        // name the app id that both projects have.
         if (fails)
         {
+            var appId = JsonNode.Parse(File.ReadAllText(Path.Combine(_dependency, "app.json")))!["id"]!.GetValue<string>();
             var diagnostics = (await CompileAsync(consumer)).GetDiagnostics(_cts.Token);
             AssertMessage(
-                "An item with the same key has already been added",
+                $"An item with the same key has already been added. Key: {appId}",
                 diagnostics.Single(diagnostic => diagnostic.Id == "AL0999").GetMessage());
         }
     }
