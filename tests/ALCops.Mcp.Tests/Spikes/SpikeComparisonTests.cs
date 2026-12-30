@@ -85,3 +85,4 @@ public sealed class SpikeComparisonTests
 
     private static string InProject(params string[] parts) => Path.Combine([Project, .. parts]);
 }
+// Throwaway for #38.
