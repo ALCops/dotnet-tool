@@ -68,8 +68,8 @@ WP08, WP09, WP10, WP11 -> WP12 packaging and documentation (spike c)
 
 - **Goal:** no preview dependency.
 - **Inputs:** D19, F18, spike d.
-- **Deliverables:** `ModelContextProtocol` on a stable 2.x release; tool registration and schema options adapted.
-- **Acceptance:** the contract snapshots pass unchanged, or every change in `tools/list` is a documented SDK change.
+- **Deliverables:** `ModelContextProtocol` on a stable 2.x release, with the changes that [spike d](reference/spikes/d-mcp-sdk-2.md#for-wp03) lists: `CompileDiagnosticsParser` on `JsonElement`; the native tools listed in order of name; a test that starts the built tool and pins that its own copies of the SDK win over those in the DevTools folder; the MSB3277 suppression removed; `Microsoft.Extensions.Hosting` on the SDK's version; a snapshot of the server's answer to `tools/list`, and a changelog line for `execution.taskSupport` and the order in it. Tool registration and schema options stay as they are.
+- **Acceptance:** the contract snapshots pass unchanged, or every change in `tools/list` is a documented SDK change or the order by name.
 - **Depends on:** WP02, spike d.
 
 ## WP04. Build parity
