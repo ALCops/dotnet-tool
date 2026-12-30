@@ -211,10 +211,9 @@ jobs:
     name: Collect test results
     needs: [build, test]
     if: always() && needs.build.result != 'skipped'
-    permissions:
-      contents: read
-      actions: read
-      checks: write
+    # No permissions block here: a called workflow cannot ask for more than its caller grants.
+    # scheduled-test.yml grants checks: write for the report step; pull requests report through
+    # test-report.yml instead.
 
     steps:
       - name: Download all test results
