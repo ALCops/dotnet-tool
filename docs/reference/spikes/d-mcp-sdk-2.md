@@ -13,7 +13,7 @@ Little changes in the code, and a bit more on the wire.
 - **One API change breaks the build**: `CallToolResult.StructuredContent` is a `JsonElement?` instead of a `JsonNode?`. It gives one compile error in `src` and one in `tests`. Registration, schema options, handlers, transport and client compile as they are, without warnings.
 - **No test fails** after those two edits. The tests don't catch what changes on the wire, though.
 - **`tools/list` changes in two ways**: `execution.taskSupport` is gone from the tools, and the five native tools come in another order. Names, titles, descriptions, hints and input schemas are the same text as before.
-- **The server also speaks protocol 2026-07-28**, next to the older versions. Clients of the older versions get the same answers as before, apart from the two changes above. An `initialize` that asks for 2026-07-28 itself is now refused with error -32022; it used to be answered with 2025-11-25.
+- **The server also speaks protocol 2026-07-28**, next to the older versions. Clients of the older versions get the same answers as before, apart from the two changes above. `initialize` asking for 2026-07-28 or a later version now gets error -32022 instead of an answer with 2025-11-25.
 - **The tool's own copies still win**, but no test pins that. WP03 has to add one.
 
 D19 stands. The list for WP03 is under [For WP03](#for-wp03).
@@ -92,7 +92,7 @@ The comparison of the 21 tools gave the same result on all three DevTools versio
 - **`execution`** belonged to the experimental Tasks API, which [2.0.0](https://github.com/modelcontextprotocol/csharp-sdk/releases/tag/v2.0.0) moved to a package of its own (read, breaking change 3). Its loss has no effect on clients: the server never declared the `tasks` capability (measured), and without it a client must not use tasks, whatever `taskSupport` says (read, [specification 2025-11-25](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/tasks)).
 - **The order** is now the order of registration, since [2.3.0](https://github.com/modelcontextprotocol/csharp-sdk/releases/tag/v2.3.0) (read, #1924). Four starts of each build gave the same order each time (measured). `McpHost.NativeToolMethods` takes that order from reflection, so it follows from how the assembly was compiled (code). Whether a build on Linux gives the same order wasn't measured. The specification asks for a deterministic order (read, [tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)).
 
-These answers are the same in both builds (measured): `initialize` with the four older protocol versions and with an unknown one, a call of an unknown tool, a missing argument, an argument of the wrong type, an unknown argument, an error of the tool itself, an unknown method, and `ping`.
+These answers are the same in both builds (measured): `initialize` with the four older protocol versions and with an unknown earlier one (`1999-01-01`), a call of an unknown tool, a missing argument, an argument of the wrong type, an unknown argument, an error of the tool itself, an unknown method, and `ping`.
 
 ### Protocol 2026-07-28
 
@@ -103,9 +103,9 @@ These answers are the same in both builds (measured): `initialize` with the four
 | `server/discover` | Error -32601 | `supportedVersions: ["2026-07-28"]` and the capabilities |
 | `tools/list` with the new version | The same answer as for an older version | Adds `resultType`, `ttlMs: 0`, `cacheScope: "private"` and `_meta` with `serverInfo` |
 | `tools/call` with the new version | The same answer as for an older version | Adds `resultType` and `_meta` with `serverInfo` |
-| `initialize` that asks for 2026-07-28 | Answers with 2025-11-25 | Error -32022, with the versions that `initialize` supports |
+| `initialize` that asks for 2026-07-28 (later versions: see below) | Answers with 2025-11-25 | Error -32022, with the versions that `initialize` supports |
 
-The SDK refuses every version from 2026-07-28 on in `initialize`, and answers other unknown versions with 2025-11-25 (code, [`ConfigureInitialize`](https://github.com/modelcontextprotocol/csharp-sdk/blob/v2.5.0/src/ModelContextProtocol.Core/Server/McpServerImpl.cs#L707)).
+In `initialize`, 2.5.0 refuses every version from 2026-07-28 on and answers other unknown versions with 2025-11-25 (code, [`ConfigureInitialize` in 2.5.0](https://github.com/modelcontextprotocol/csharp-sdk/blob/v2.5.0/src/ModelContextProtocol.Core/Server/McpServerImpl.cs#L707)). It compares the versions as text, so an unknown version that sorts from 2026-07-28 on, such as `2027-01-01` or `latest`, also changes: from an answer with 2025-11-25 to error -32022. 0.9.0-preview.2 answered every version that it didn't support with 2025-11-25 (code, [the same method in 0.9.0-preview.2](https://github.com/modelcontextprotocol/csharp-sdk/blob/v0.9.0-preview.2/src/ModelContextProtocol.Core/Server/McpServerImpl.cs#L228-L231)).
 
 `serverInfo.version`, which D23 names as a contract, moves for these clients: it's in `_meta` under `io.modelcontextprotocol/serverInfo`. For older clients it stays in the answer to `initialize`.
 
@@ -146,7 +146,7 @@ F18 looked at the AL extension. The DevTools package has the same two libraries 
 | Bump `ModelContextProtocol` to 2.5.0 or a later stable 2.x | Yes, through the next three rows |
 | Accept that `execution.taskSupport` is gone from `tools/list` | Yes: snapshot and changelog line. A documented SDK change |
 | Order the native tools by name in `McpHost.NativeToolMethods`, so that the order doesn't depend on the compiler | Yes: snapshot and changelog line. That the order changes is a documented SDK change; the order by name is our choice |
-| Mention protocol 2026-07-28, where `serverInfo.version` is for its clients, and that `initialize` asking for 2026-07-28 now gets error -32022 instead of an answer with 2025-11-25 | Yes: changelog line. The answers to clients that ask for an older version stay the same |
+| Mention protocol 2026-07-28, where `serverInfo.version` is for its clients, and that `initialize` asking for 2026-07-28 or a later version now gets error -32022 instead of an answer with 2025-11-25 | Yes: changelog line. The answers to clients that ask for an older version stay the same |
 | `CompileDiagnosticsParser` and its test: `JsonElement` instead of `JsonNode` | No |
 | Add a test that pins the tool's own copies: start the built tool as a process against a DevTools folder, and check where `ModelContextProtocol.Core`, `ModelContextProtocol` and `Microsoft.Extensions.AI.Abstractions` come from. WP10 adds `System.CommandLine` to it | No |
 | Remove the MSB3277 suppression and its comment from both project files | No |
