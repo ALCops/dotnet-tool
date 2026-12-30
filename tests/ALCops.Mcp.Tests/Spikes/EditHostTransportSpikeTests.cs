@@ -21,8 +21,10 @@ namespace ALCops.Mcp.Tests.Spikes;
 [Trait("Spike", "b")]
 public sealed class EditHostTransportSpikeTests : IDisposable
 {
-    /// <summary>The size of <c>sun_path</c>: how many bytes a socket path can have, with its terminating null.</summary>
+    /// <summary>The size of <c>sun_path</c> in bytes. .NET keeps one of them for the terminating null.</summary>
     private static readonly int SunPathSize = OperatingSystem.IsMacOS() ? 104 : 108;
+
+    private static readonly int LongestPathInNet = SunPathSize - 1;
 
     private readonly ITestOutputHelper _output;
     private readonly CancellationTokenSource _cts = new(TimeSpan.FromSeconds(60));
@@ -175,7 +177,10 @@ public sealed class EditHostTransportSpikeTests : IDisposable
 
     // --- 3. A socket path that is too long --------------------------------------------------------
 
-    /// <summary>.NET refuses the path before it connects, so the error is not a SocketException.</summary>
+    /// <summary>
+    /// .NET refuses the path before it connects, so the error is not a SocketException. Its message names
+    /// the size of <c>sun_path</c> as the limit, and the real limit is one byte less.
+    /// </summary>
     [UnixNodeFact]
     public void ATooLongSocketPathIsRefusedByNetBeforeItConnects()
     {
@@ -184,46 +189,48 @@ public sealed class EditHostTransportSpikeTests : IDisposable
 
         var exception = Record.Exception(() => new UnixDomainSocketEndPoint(PathOf(longest + 1)));
         LogException("UnixDomainSocketEndPoint with one byte more", exception);
-        Assert.IsType<ArgumentOutOfRangeException>(exception);
+        Assert.Contains($"between 1 and {SunPathSize} characters", Assert.IsType<ArgumentOutOfRangeException>(exception).Message);
 
         // Bytes count, not characters: an é is two.
         var accented = PathOf(longest - 1) + "é";
         Assert.Equal(longest, accented.Length);
         Assert.IsType<ArgumentOutOfRangeException>(Record.Exception(() => new UnixDomainSocketEndPoint(accented)));
 
-        Assert.Equal(SunPathSize, longest);
+        Assert.Equal(LongestPathInNet, longest);
     }
 
     [UnixNodeFact]
     public async Task ATooLongPathInNamedPipeClientStreamFailsInTheSameWay()
     {
-        await using var pipe = new NamedPipeClientStream(".", PathOf(SunPathSize + 1), PipeDirection.InOut, PipeOptions.Asynchronous);
+        await using var pipe = new NamedPipeClientStream(".", PathOf(LongestPathInNet + 1), PipeDirection.InOut, PipeOptions.Asynchronous);
         var exception = await RecordAsync("NamedPipeClientStream with one byte more", () => pipe.ConnectAsync(500, _cts.Token));
 
         Assert.IsType<ArgumentOutOfRangeException>(exception);
     }
 
     [UnixNodeFact]
-    public async Task ATooLongSocketPathIsRefusedByNodeWhenItListens()
+    public async Task TheLongestPathOfNetWorks()
     {
-        int? longest = null;
-        for (var length = SunPathSize - 2; length <= SunPathSize + 1; length++)
-        {
-            using var server = await NodeServer.TryListenAsync(Track(PathOf(length)), _output);
-            if (!server.IsListening)
-            {
-                Log("Node with a longer path", $"{length} bytes: {server.Outcome.ToJsonString()}");
-                Assert.Equal("EINVAL", (string?)server.Outcome["code"]);
-                break;
-            }
+        var endpoint = Track(PathOf(LongestPathInNet));
+        using var server = await NodeServer.ListenAsync(endpoint, _output);
+        await using var stream = await ConnectAsync(endpoint);
 
-            await using var stream = await ConnectAsync(PathOf(length));
-            Assert.Equal("ok", await EchoAsync(stream, "ok"));
-            longest = length;
-        }
+        Assert.Equal("ok", await EchoAsync(stream, "ok"));
+    }
 
-        Log("longest path that Node listens on and .NET connects to", $"{longest} bytes (sun_path is {SunPathSize})");
-        Assert.InRange(longest ?? 0, SunPathSize - 1, SunPathSize);
+    /// <summary>Node takes one byte more than .NET, so a server can listen where no .NET client can connect.</summary>
+    [UnixNodeFact]
+    public async Task NodeListensOnAPathThatIsOneByteTooLongForNet()
+    {
+        var endpoint = Track(PathOf(SunPathSize));
+        using var server = await NodeServer.ListenAsync(endpoint, _output);
+
+        var exception = await RecordAsync("connect to a path that Node listens on", () => ConnectAsync(endpoint));
+        Assert.IsType<ArgumentOutOfRangeException>(exception);
+
+        using var longer = await NodeServer.TryListenAsync(Track(PathOf(SunPathSize + 1)), _output);
+        Assert.False(longer.IsListening);
+        Assert.Equal("EINVAL", (string?)longer.Outcome["code"]);
     }
 
     // --- 4. The socket file of a server that is gone ----------------------------------------------
@@ -354,7 +361,8 @@ public sealed class EditHostTransportSpikeTests : IDisposable
     {
         var exception = await RecordAsync("connect without a socket file", () => ConnectAsync(Endpoint()));
 
-        Assert.IsAssignableFrom<SocketException>(exception);
+        // .NET turns "no such file" (ENOENT) into this one.
+        Assert.Equal(SocketError.AddressNotAvailable, Assert.IsAssignableFrom<SocketException>(exception).SocketErrorCode);
     }
 
     /// <summary>NamedPipeClientStream keeps trying until its time-out; without one it waits forever.</summary>
@@ -473,7 +481,7 @@ public sealed class EditHostTransportSpikeTests : IDisposable
 
     private void LogException(string what, Exception? exception)
     {
-        Log(what, exception is null ? "no exception" : "");
+        _output.WriteLine(exception is null ? $"{what}: no exception" : $"{what}:");
         for (var current = exception; current is not null; current = current.InnerException)
         {
             var codes = current is SocketException socket ? $" [{socket.SocketErrorCode}, native {socket.NativeErrorCode}]" : "";
