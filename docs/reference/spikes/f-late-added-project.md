@@ -86,11 +86,11 @@ All from the code.
 | | 18.x (`v18.0.41.39415`, `v18.1.43.24897`) | 30.x (from `v30.0.42.11883-prerelease`) |
 |---|---|---|
 | almcp's MCP mode, after an add | nothing: no project references at all | `SynchronizeLoadedProjectReferences` after every add and after a reload |
-| The language server mode | project references from a plan made at startup | the same |
+| The language server mode | project references from the plan made at startup, so only for projects it was given (none for a scanned root) | the same |
 
-- **The synchronization** (`ALMcpWorkspace.cs`, `v30.0.47.38153-prerelease`) goes over all loaded projects. A symbol reference becomes a project reference when a loaded project has its app ID and satisfies its version (`IsSatisfiedBy`). The rest stay symbol references. F7 said that both modes do this; it's corrected.
+- **The synchronization** (`ALMcpWorkspace.cs`, `v30.0.47.38153-prerelease`) goes over all loaded projects. A symbol reference becomes a project reference when a loaded project has its app ID and satisfies its version (`IsSatisfiedBy`). The rest stay symbol references. F7 said that both modes make project references; it's corrected: the language server mode only for projects it was given (none for a scanned root), the MCP mode only from 30.0.42 on.
 - **The guard** (`CompilationService.AddProject`, all three tags) looks the full path up in its own list, ignoring case, and then with `FindProject`. It doesn't trim a trailing separator.
-- **No check for a cycle or a duplicate app ID in MCP mode** (`CompilationService.cs`, `ALMcpWorkspace.cs`, all three tags). Those are in `AlLspProjectPlanner.cs`, which `LaunchLspServerCommand.cs` calls before the language server starts. The planner and its `CompilationGraph` are in altool, not in the compiler DLLs that this tool uses. Its graph also counts InternalsVisibleTo and propagated dependencies as edges.
+- **No check for a cycle or a duplicate app ID in MCP mode** (`CompilationService.cs`, `ALMcpWorkspace.cs`, all three tags). Those are in `AlLspProjectPlanner.cs`, which `LaunchLspServerCommand.cs` calls before the language server starts, and only when it was given projects. The planner and its `CompilationGraph` are in altool, not in the compiler DLLs that this tool uses. Its graph also counts InternalsVisibleTo and propagated dependencies as edges.
 
 ## For WP04 and WP06
 
