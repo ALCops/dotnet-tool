@@ -69,43 +69,52 @@ public sealed class EditHostTransportSpikeTests : IDisposable
     /// <summary>
     /// A message larger than one read or one pipe buffer still arrives as one line, both ways. The accents
     /// go as raw UTF-8, and the repeated text is 13 bytes, so among chunks of any power of two up to 64 KB
-    /// there is one that ends inside an é.
+    /// there is one that ends inside an é. Over every client class, with a read already waiting while the
+    /// request is written.
     /// </summary>
     [NodeFact]
     public async Task ALargeMessageArrivesAsOneLine()
     {
-        var endpoint = Endpoint();
-        using var server = await NodeServer.ListenAsync(endpoint, _output);
-        await using var stream = await ConnectAsync(endpoint);
         const string Part = "één regels ";
         Assert.Equal(13, Encoding.UTF8.GetByteCount(Part));
         var text = string.Concat(Enumerable.Repeat(Part, 100_000));
         var sent = LineOf(1, "echo", new JsonObject { ["text"] = text });
         Assert.True(sent.AsSpan().IndexOf(Encoding.UTF8.GetBytes(text)) >= 0, "The text is not on the wire as raw UTF-8.");
 
-        var watch = Stopwatch.StartNew();
-        var first = await RequestAsync(stream, 1, "echo", new JsonObject { ["text"] = text });
-        var second = await RequestAsync(stream, 2, "echo", new JsonObject { ["text"] = "after" });
-        Log("large message", $"{text.Length} characters in {sent.Length} bytes there and back, then a small one, in {watch.ElapsedMilliseconds} ms");
+        foreach (var client in Clients)
+        {
+            var endpoint = Endpoint(client.Name);
+            using var server = await NodeServer.ListenAsync(endpoint, _output);
+            await using var stream = await client.ConnectAsync(endpoint, _cts.Token);
 
-        Assert.Equal(text, (string?)first["result"]!["text"]);
-        Assert.Equal(2, (int?)second["id"]);
-        Assert.Equal("after", (string?)second["result"]!["text"]);
+            var watch = Stopwatch.StartNew();
+            var first = await RequestAsync(stream, 1, "echo", new JsonObject { ["text"] = text });
+            var second = await RequestAsync(stream, 2, "echo", new JsonObject { ["text"] = "after" });
+            Log($"{client.Name}: large message", $"{text.Length} characters in {sent.Length} bytes there and back, then a small one, in {watch.ElapsedMilliseconds} ms");
+
+            Assert.Equal(text, (string?)first["result"]!["text"]);
+            Assert.Equal(2, (int?)second["id"]);
+            Assert.Equal("after", (string?)second["result"]!["text"]);
+        }
     }
 
     [NodeFact]
     public async Task TheHandshakeCarriesTheTokenOfTheEnvironmentVariable()
     {
-        var endpoint = Endpoint();
-        var token = Guid.NewGuid().ToString("N");
-        using var server = await NodeServer.ListenAsync(endpoint, _output, token);
-        await using var stream = await ConnectAsync(endpoint);
+        foreach (var client in Clients)
+        {
+            var endpoint = Endpoint(client.Name);
+            var token = Guid.NewGuid().ToString("N");
+            using var server = await NodeServer.ListenAsync(endpoint, _output, token);
+            await using var stream = await client.ConnectAsync(endpoint, _cts.Token);
 
-        var reply = await RequestAsync(stream, 1, "handshake", new JsonObject { ["protocolVersion"] = 1 });
-        Log("handshake", reply["result"]!.ToJsonString().Replace(token, "<token>"));
+            var reply = await RequestAsync(stream, 1, "handshake", new JsonObject { ["protocolVersion"] = 1 });
+            Log($"{client.Name}: handshake", reply["result"]!.ToJsonString().Replace(token, "<token>"));
 
-        Assert.Equal(1, (int?)reply["result"]!["protocolVersion"]);
-        Assert.Equal(token, (string?)reply["result"]!["token"]);
+            Assert.Equal(1, (int?)reply["result"]!["protocolVersion"]);
+            Assert.Equal(token, (string?)reply["result"]!["token"]);
+        }
+
         // It only went to the child: the test process, and any other child, doesn't have it.
         Assert.Null(Environment.GetEnvironmentVariable(NodeServer.TokenVariable));
     }
@@ -281,8 +290,8 @@ public sealed class EditHostTransportSpikeTests : IDisposable
         await using (var pipe = new NamedPipeClientStream(".", endpoint, PipeDirection.InOut, PipeOptions.Asynchronous))
         {
             var watch = Stopwatch.StartNew();
-            exception = await RecordAsync("Pipe: connect to a stale socket file, time-out 500 ms", () => pipe.ConnectAsync(500, _cts.Token));
-            Log("Pipe: gave up after", $"{watch.ElapsedMilliseconds} ms");
+            exception = await RecordAsync("NamedPipeClientStream: connect to a stale socket file, time-out 500 ms", () => pipe.ConnectAsync(500, _cts.Token));
+            Log("NamedPipeClientStream: gave up after", $"{watch.ElapsedMilliseconds} ms");
             Assert.IsType<TimeoutException>(exception);
         }
 
@@ -440,9 +449,11 @@ public sealed class EditHostTransportSpikeTests : IDisposable
         return socketFile;
     }
 
-    /// <summary>The ways to connect on this system. The first is the one the other tests use.</summary>
+    /// <summary>The ways to connect on this system. The first is the one <see cref="ConnectAsync"/> takes.</summary>
     private static readonly (string Name, Func<string, CancellationToken, Task<Stream>> ConnectAsync)[] Clients =
-        OperatingSystem.IsWindows() ? [("Pipe", ConnectPipeAsync)] : [("Socket", ConnectSocketAsync), ("Pipe", ConnectPipeAsync)];
+        OperatingSystem.IsWindows()
+            ? [(nameof(NamedPipeClientStream), ConnectPipeAsync)]
+            : [(nameof(Socket), ConnectSocketAsync), (nameof(NamedPipeClientStream), ConnectPipeAsync)];
 
     private Task<Stream> ConnectAsync(string endpoint) => Clients[0].ConnectAsync(endpoint, _cts.Token);
 
