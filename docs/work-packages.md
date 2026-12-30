@@ -125,7 +125,7 @@ WP08, WP09, WP10, WP11 -> WP12 packaging and documentation (spike c)
 - **Goal:** one command with the MCP server and the code verbs, and the first alpha on NuGet.
 - **Inputs:** D2, D3, D6, D19, D23, D25, D26, D27, R1, R2, R4, R5, R9, R12, spike c.
 - **Deliverables:** a System.CommandLine 3.x host; `alcops mcp`, `analyze`, `rules`, `fixes`, `fix` and `fix-all`; `analyze` with positional files, response files, `--severities`, `--analyzers`, `--ruleids` and `--limit` without a default, and files naming their project by the nearest app.json; JSON output identical to the MCP results, on stdout only; `--format text` in the compiler's format; the exit codes of D25; the DevTools resolver registered per subcommand; a launch line that works from any working directory and through `dnx ALCops@<version> --yes -- mcp` ([spike c](reference/spikes/c-agent-launch-environment.md)); package ID `ALCops` and command `alcops`; the release workflow (manual dispatch on `main`, alpha only) and the first `ALCops` 1.0.0-alpha on NuGet.
-- **Acceptance:** snapshot tests show each verb's JSON equal to the matching tool's result and pin the option names, the text format and the exit codes; `dotnet tool install -g ALCops` from a local feed works on all three operating systems; `ALCops` 1.0.0-alpha.N is on NuGet.
+- **Acceptance:** snapshot tests show each verb's JSON equal to the matching tool's result and pin the option names, the text format and the exit codes; `dotnet tool install -g ALCops` from a local feed works on all three operating systems; `ALCops` 1.0.0-alpha.N is on NuGet, and `dnx ALCops@<version> --yes -- mcp` starts that version as an MCP server.
 - **Depends on:** WP05, WP06.
 
 ## WP11. detect-tfm and download

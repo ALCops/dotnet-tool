@@ -8,16 +8,16 @@ Which working directory and PATH do GitHub Copilot CLI, Claude Code and Codex gi
 
 ## Answer
 
-- **The full path is the registration that always works.** It started in both measured agents, also with a PATH without `~/.dotnet/tools` and without `dotnet`. The agent's own `mcp add` command with `"$HOME/.dotnet/tools/alcops"` stores it: the shell fills in `$HOME`, in bash and in PowerShell.
+- **Register the full path.** It started in every case measured: both agents, on Windows with .NET in its default location, also with a PATH without `~/.dotnet/tools` and without `dotnet`. With .NET in another location, the tool may need `DOTNET_ROOT` to find the runtime ([documented](https://learn.microsoft.com/dotnet/core/tools/troubleshoot-usage-issues), not measured). The agent's own `mcp add` command with `"$HOME/.dotnet/tools/alcops"` stores it: the shell fills in `$HOME`, in bash and in PowerShell.
 - **The bare name works only when the agent's PATH has `~/.dotnet/tools`.** The agent passes on the PATH it was started with. On this Windows machine the folder is in the user's PATH, so programs started from the desktop should have it too. On macOS, .NET doesn't add the folder to PATH.
-- **`dnx` works, but it's no way out for a poor PATH.** It needs `dotnet` on PATH, and NuGet at every start: offline it fails, even with a pinned version that's already downloaded. It saves the installation, nothing else.
+- **`dnx` works, but it's no way out for a poor PATH.** It needs `dotnet` on PATH, and NuGet at every start: offline it failed, even with a pinned version that was already downloaded (how offline was imitated wasn't recorded, see [Method](#method)). It saves the installation, nothing else.
 - **The working directory is the folder the session was started in**, which can be a subfolder of the project. D24 is right not to rely on it.
 
 Codex wasn't measured; its rows come from its documentation and source. Nor were Linux, macOS and agents started from the desktop: issue #41 has the steps.
 
 ## What the README has to say
 
-For all three agents, after `dotnet tool install -g ALCops`:
+For all three agents, after `dotnet tool install -g ALCops`. The commands are for bash or PowerShell. `cmd` doesn't fill in `$HOME`: there, the path is `"%USERPROFILE%\.dotnet\tools\alcops"` (not measured).
 
 | Agent | Registration for the user |
 |---|---|
@@ -27,20 +27,22 @@ For all three agents, after `dotnet tool install -g ALCops`:
 
 With these notes:
 
-- **In a configuration file, write the path out.** `~` doesn't work there. `${USERPROFILE}/.dotnet/tools/alcops` works in Claude Code and Copilot CLI on Windows; `${HOME}` on Linux and macOS wasn't measured. A bare `$HOME` is for the shell only.
-- **In a file that's shared through the repository, use the bare name `alcops`**, because a full path is personal. Whoever gets "failed" there adds `~/.dotnet/tools` to PATH, or registers the tool for themselves.
+- **In a configuration file, write the path out.** In Claude Code and Copilot CLI on Windows, `~` doesn't work there and `${USERPROFILE}/.dotnet/tools/alcops` does. Not measured: Codex, `${HOME}` on Linux and macOS, and a bare `$HOME`. Claude Code documents only `${VAR}` and `${VAR:-default}`; Copilot CLI documents `$VAR` for `env` and says nothing about `command`.
+- **In a file that's shared through the repository, use the bare name `alcops`**, because a full path is personal. Whoever gets "failed" there adds `~/.dotnet/tools` to PATH and restarts the agent. The commands in the table don't help: they write the user's configuration, and a project's entry with the same name goes before it in both agents (documented). What does go before the shared entry, documented but not measured: in Claude Code, the same command with `--scope local`; in Copilot CLI, `--additional-mcp-config`, for one session.
 - **Without installing:** command `dnx`, arguments `ALCops --yes -- mcp`. It needs the .NET 10 SDK, `dotnet` on PATH and a connection. Without a version it runs the newest stable release at each start; a prerelease needs `ALCops@<version>`.
-- **Codex passes on few variables.** Someone who relies on `DOTNET_ROOT` (an SDK in another location) or `BCDEVELOPMENTTOOLSPATH` has to list it in `env_vars`.
+- **With .NET in a location that isn't the default**, the tool may need `DOTNET_ROOT`. An agent that was started without it, for example from the desktop, needs it in the registration's `env`.
+- **Codex passes on few variables.** Someone who relies on `DOTNET_ROOT`, `BCDEVELOPMENTTOOLSPATH`, `ALCOPS_ANALYZERS` or `ALCOPS_ANALYZERS_CACHE` has to list it in `env_vars`.
 
 ## Method
 
-[`c/probe.cjs`](c/probe.cjs) is a stdio MCP server with one tool. It returns its working directory, PATH, the `DOTNET_*` variables and the names of all variables, and it logs them when it starts.
+[`c/probe.cjs`](c/probe.cjs) is a stdio MCP server with one tool. It returns its working directory, PATH, the `DOTNET_*` variables, `CLAUDE_PROJECT_DIR`, the names of all variables, its executable and its arguments, and it logs them when it starts. It also logs the name and version of the client and its protocol version.
 
 - **The registrations:** the probe, the probe with a `cwd` field, and `ALCops.Mcp` (command `alcops-mcp`) by its bare name, by its full path, through `${USERPROFILE}`, through `~`, and through `dnx`, `cmd /c dnx` and `dotnet dnx`. `alcops` itself doesn't exist yet.
 - **Claude Code** ran with `claude -p` in a temporary project, with the registrations in its `.mcp.json`. What `claude mcp add --scope user` stored was started through `--mcp-config`, so the working directory of a user registration wasn't measured apart.
 - **Copilot CLI** ran with `copilot -p`, with the registrations once in the user's `mcp-config.json` and once in the project's `.mcp.json`. `COPILOT_HOME` pointed to a temporary folder, so no configuration of the user was changed.
 - **A poor PATH** was imitated by starting the agent without `~/.dotnet/tools` on PATH, and then also without the folder of `dotnet`.
 - **`dnx`** was also started from Node with an `initialize` request, to see its arguments, prompts and errors.
+- **Offline:** how the missing connection was imitated wasn't recorded, so the offline results can't be reproduced as they stand.
 
 ## Versions
 
@@ -66,7 +68,7 @@ With these notes:
 | Other variables | Passed on | Passed on, although the documentation says "`PATH` and a small set" | A fixed list, without `DOTNET_*` (source) |
 | `env` field | Works | Works | Works |
 | `${VAR}` in `command` | Works | Works | Not documented |
-| Time to start | 30 s, `MCP_TIMEOUT` | Not measured | 10 s, `startup_timeout_sec` |
+| Time to start | 30 s, `MCP_TIMEOUT` (documented) | `timeout`, 30 s by default, but at least 60 s to connect (documented) | 10 s, `startup_timeout_sec` |
 
 - Claude Code sets `CLAUDE_PROJECT_DIR` for the server. It was the folder where the session started, not the folder of `.mcp.json`. In `args`, `${CLAUDE_PROJECT_DIR:-.}` became `.`, as documented.
 - `claude -p` loads the servers of a project's `.mcp.json` without asking.
@@ -95,7 +97,7 @@ The results were the same in Claude Code and Copilot CLI:
 - **No prompt:** with a pipe as input it downloads and starts without asking, with or without `--yes`. SDK 10.0.405 accepts `--yes` but leaves it out of its help, and the documentation says it's new in .NET 11.
 - **It takes its own options from the tool's arguments.** `dnx ALCops.Mcp mcp --configfile x.json` fails, because `--configfile` belongs to `dnx`. After `--`, everything reaches the tool.
 - **The version:** `dnx ALCops.Mcp` ran 0.2.0, the newest stable. `--prerelease` or `@<version>` gives an alpha.
-- **Offline:** "Unable to load the service index", after 13 to 18 seconds, also for `ALCops.Mcp@0.3.0-alpha.5` that was already downloaded. The installed tool started offline as usual.
+- **Offline** (not reproducible, see [Method](#method)): "Unable to load the service index", after 13 to 18 seconds, also for `ALCops.Mcp@0.3.0-alpha.5` that was already downloaded. The installed tool started offline as usual.
 - **The first start** with a download took 3 seconds here. A slow connection can go past Codex's 10 seconds.
 
 ### PATH when the agent isn't started from a terminal
@@ -106,11 +108,11 @@ The results were the same in Claude Code and Copilot CLI:
 - **The Claude desktop app, documented:** on Windows it uses the user's and the machine's PATH, not the PowerShell profile. Elsewhere, the shell profile has to set PATH ([desktop](https://code.claude.com/docs/en/desktop)).
 - **The ChatGPT desktop app and Codex's IDE extension** share `config.toml` with the CLI ([MCP](https://learn.chatgpt.com/docs/extend/mcp)). Which PATH they have isn't documented.
 
-The other sources: [Claude Code, MCP](https://code.claude.com/docs/en/mcp), [Copilot CLI, MCP servers](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers), [`dotnet tool exec`](https://learn.microsoft.com/dotnet/core/tools/dotnet-tool-exec), and Codex's [`rmcp-client`](https://github.com/openai/codex/tree/rust-v0.180.0/codex-rs/rmcp-client/src) (`utils.rs`, `program_resolver.rs`, `stdio_server_launcher.rs`).
+The other sources: [Claude Code, MCP](https://code.claude.com/docs/en/mcp), [Copilot CLI, MCP servers](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers) and its [command reference](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference), [`dotnet tool exec`](https://learn.microsoft.com/dotnet/core/tools/dotnet-tool-exec), and Codex's [`rmcp-client`](https://github.com/openai/codex/tree/rust-v0.180.0/codex-rs/rmcp-client/src) (`utils.rs`, `program_resolver.rs`, `stdio_server_launcher.rs`).
 
 ## For WP10 and WP12
 
 - **WP10:** the launch line works from any working directory. A relative path in `--projects` or `--config` would follow the folder where the session was started, so a registration has to use full paths, or `add_project`.
 - **WP10:** `dnx ALCops@<version> --yes -- mcp` belongs in the check of the first alpha, next to the installed tool. No option of `alcops` needs another name for `dnx`, as long as `--` is there.
 - **WP12:** the Quick Start uses the table and notes above, with the full path first and `dnx` as the way to try the tool. The configuration that nuget.org generates from `.mcp/server.json` has to be checked for the `--`.
-- **WP12:** D7 names `dnx` as a way out when `~/.dotnet/tools` isn't on PATH. That holds only when `dotnet` is on PATH.
+- **WP12:** D7 names `dnx` as a way out when `~/.dotnet/tools` isn't on PATH. That holds only when `dotnet` is on PATH, so D7 has a clarification.
