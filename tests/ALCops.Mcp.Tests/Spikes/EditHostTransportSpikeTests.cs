@@ -227,10 +227,27 @@ public sealed class EditHostTransportSpikeTests : IDisposable
 
         var exception = await RecordAsync("connect to a path that Node listens on", () => ConnectAsync(endpoint));
         Assert.IsType<ArgumentOutOfRangeException>(exception);
+    }
 
-        using var longer = await NodeServer.TryListenAsync(Track(PathOf(SunPathSize + 1)), _output);
-        Assert.False(longer.IsListening);
-        Assert.Equal("EINVAL", (string?)longer.Outcome["code"]);
+    /// <summary>Beyond the size of <c>sun_path</c>, Node fails on Linux and still listens on macOS.</summary>
+    [UnixNodeFact]
+    public async Task NodeOnAPathLongerThanSunPath()
+    {
+        int[] lengths = [SunPathSize + 1, SunPathSize + 2, 128, 200, 250, 252, 253, 254, 255, 256];
+        var outcomes = new List<(int Length, string Outcome)>();
+        foreach (var length in lengths)
+        {
+            var endpoint = Track(PathOf(length));
+            using var server = await NodeServer.TryListenAsync(endpoint, _output);
+            var files = Directory.GetFileSystemEntries("/tmp", _name + "*").Select(file => file.Length);
+            outcomes.Add((length, server.IsListening ? "listening" : (string)server.Outcome["code"]!));
+            Log($"Node with {length} bytes", $"{outcomes[^1].Outcome}, socket files of {string.Join(", ", files)} bytes");
+        }
+
+        if (OperatingSystem.IsLinux())
+            Assert.All(outcomes, outcome => Assert.Equal("EINVAL", outcome.Outcome));
+        else
+            Assert.Equal("listening", outcomes[0].Outcome);
     }
 
     // --- 4. The socket file of a server that is gone ----------------------------------------------

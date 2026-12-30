@@ -12,7 +12,7 @@ const endpoint = process.argv[2];
 const print = (outcome) => process.stdout.write(JSON.stringify({ ...outcome, node: process.version }) + '\n');
 
 const server = net.createServer((connection) => {
-    const send = (message) => connection.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
+    const send = (message, sent) => connection.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n', sent);
 
     // setEncoding, so that a character split over two chunks stays whole.
     connection.setEncoding('utf8');
@@ -21,14 +21,14 @@ const server = net.createServer((connection) => {
         const lines = (pending + chunk).split('\n');
         pending = lines.pop();
         for (const line of lines) {
-            handle(JSON.parse(line), send, connection);
+            handle(JSON.parse(line), send);
         }
     });
     // The client going away is not an error of the server.
     connection.on('error', () => connection.destroy());
 });
 
-function handle({ id, method, params }, send, connection) {
+function handle({ id, method, params }, send) {
     switch (method) {
         case 'handshake':
             send({ id, result: { protocolVersion: params.protocolVersion, token: process.env.ALCOPS_SPIKE_TOKEN ?? null } });
@@ -40,10 +40,14 @@ function handle({ id, method, params }, send, connection) {
         case 'silence':
             send({ method: 'silent' });
             break;
-        // Nothing is read after this one, so what the client sends next stays in the buffer.
+        // Hangs the whole process, so what the client sends next stays unread. connection.pause() is not
+        // enough: Node then still reads from the socket, into its own buffer. The minute is the limit for
+        // a test run that crashed, as the stdin handler below can't run either.
         case 'stall':
-            connection.pause();
-            send({ method: 'stalled' });
+            send({ method: 'stalled' }, () => {
+                Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60_000);
+                process.exit(3);
+            });
             break;
         // Ends in order: no new connections, and the process ends when the client is gone.
         case 'close':
