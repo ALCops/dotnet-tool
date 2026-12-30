@@ -1,0 +1,16 @@
+{
+    "id": "00000000-0000-0000-0000-000000000007",
+    "name": "DependencyConsumer",
+    "publisher": "ALCops",
+    "version": "1.0.0.0",
+    "runtime": "15.0",
+    "target": "OnPrem",
+    "dependencies": [
+        {
+            "id": "00000000-0000-0000-0000-000000000006",
+            "name": "Dependency",
+            "publisher": "ALCops",
+            "version": "1.0.0.0"
+        }
+    ]
+}
