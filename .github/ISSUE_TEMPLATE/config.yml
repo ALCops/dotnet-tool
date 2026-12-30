@@ -1,8 +1,11 @@
 blank_issues_enabled: true
 contact_links:
+  - name: 📋 ALCops .NET tool 1.0 board
+    url: https://github.com/orgs/ALCops/projects/__PROJECT_NUMBER__
+    about: Status and order of the work packages.
   - name: 🐛 Analyzer bug (PlatformCop, LinterCop, ApplicationCop, ...)
     url: https://github.com/ALCops/Analyzers/issues/new/choose
-    about: False positive, false negative, or crash in an analyzer rule? That's the Analyzers repository, not the MCP server.
+    about: False positive, false negative, or crash in an analyzer rule? That's the Analyzers repository, not the tool.
   - name: 🧩 VS Code extension issue
     url: https://github.com/ALCops/vscode-extension/issues/new/choose
     about: Issues with the ALCops VS Code extension belong in its own repository.

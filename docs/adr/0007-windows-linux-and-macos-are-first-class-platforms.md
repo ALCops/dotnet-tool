@@ -1,0 +1,10 @@
+# D7. Windows, Linux and macOS are first-class platforms
+
+- **Status:** Accepted
+- **Date:** 2026-12-28
+
+- **Decision:** the tool supports Windows, Linux and macOS on x64 and arm64, and CI builds and tests it on all three operating systems.
+- **Rationale:** maximum compatibility is a goal, and parts of the design differ per operating system: the edit host uses a named pipe on Windows and a Unix socket elsewhere, file names are case-sensitive on Linux, and file locks behave differently. CI runs on Ubuntu only today (F19).
+- **Rejected:** Ubuntu-only CI with manual checks on the other systems.
+- **Consequences:** CI runs on Windows, Ubuntu and macOS; the DevTools version matrix may stay on Ubuntu to keep CI time reasonable. No Windows-only dependency is accepted. The documentation covers agents started outside a terminal that lack `~/.dotnet/tools` on their PATH, with the full tool path or `dnx` as the way out.
+- **Affects:** WP02, WP09, WP10, WP11, WP12.

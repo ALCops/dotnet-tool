@@ -1,0 +1,32 @@
+name: Decision
+description: A design question, closed by the pull request that adds its decision record under docs/adr/.
+title: "Decision: "
+labels: [decision]
+type: Task
+body:
+  - type: textarea
+    id: question
+    attributes:
+      label: Question
+      description: One sentence, worded so that "yes" accepts the recommendation.
+    validations:
+      required: true
+  - type: textarea
+    id: options
+    attributes:
+      label: Options and what each one costs
+      value: |
+        1. (Recommended)
+        2.
+    validations:
+      required: true
+  - type: input
+    id: owner
+    attributes:
+      label: Work package that needs the answer
+      placeholder: "WP06"
+  - type: textarea
+    id: references
+    attributes:
+      label: References
+      description: Architecture sections, records, findings and external sources.

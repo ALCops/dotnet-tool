@@ -1,0 +1,18 @@
+# Text files are LF in the repository and in every working tree, so Windows, Linux and
+# macOS produce the same bytes and the hash-based writer tests hold everywhere.
+* text=auto eol=lf
+
+# Windows script files keep CRLF.
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Test fixtures reach every platform byte for byte.
+tests/**/Fixtures/** -text
+tests/**/Contracts/** -text
+
+# Binary assets.
+*.app binary
+*.png binary
+*.ico binary
+*.snk binary

@@ -1,0 +1,24 @@
+name: Spike
+description: A time-boxed experiment whose answer changes the design. Closed by the note in docs/reference/spikes/.
+title: "Spike: "
+labels: [spike]
+type: Task
+body:
+  - type: textarea
+    id: question
+    attributes:
+      label: Question
+    validations:
+      required: true
+  - type: textarea
+    id: method
+    attributes:
+      label: Method
+      description: What is built or measured, on which versions and platforms.
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance
+      value: |
+        - [ ] A note in `docs/reference/spikes/` with question, method, versions, observations and answer.
+        - [ ] The work packages that depend on the answer are updated.

@@ -1,4 +1,15 @@
-# ALCops MCP Server — Agent Instructions
+# ALCops .NET tool: agent instructions
+
+> **Status (2026-12-30):** this repository builds the 1.0 `alcops` tool on top of the 0.x `ALCops.Mcp` code, which came over from ALCops/mcp-server with its history. The target design is `docs/ARCHITECTURE.md`, the decisions are `docs/adr/`, the plan is `docs/work-packages.md`. Everything below "House rules" describes the 0.x code as it is today and is revised as the work packages land.
+
+## House rules
+
+- Read "How the work is done" in `docs/work-packages.md` before starting an issue. One PR per task, tests included: a PR without a test for its change is incomplete, and a bug fix starts with the failing test.
+- The command line, the MCP tools, the `--config` schema, the edit host protocol and the launch line are public contracts (D23). A change to any of them updates the snapshot tests and the changelog in the same PR, and stays additive within 1.x.
+- PR titles are conventional commits (`feat:`, `fix:`, `feat!:`, `chore:`, `docs:`, `test:`); PRs are squash-merged. Nothing is published before WP10.
+- Decisions are records under `docs/adr/`. A new design question is an issue labeled `decision`, closed by the PR that adds the record. Open questions are decided when the work package that owns them starts, one at a time, each with what the alternative costs.
+- Nothing is scanned from disk at runtime, and nothing proprietary from the BC DevTools enters the package (D9, D22, D24).
+
 
 ## Build
 

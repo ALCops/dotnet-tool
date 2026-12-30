@@ -1,180 +1,87 @@
-# ALCops MCP Server
+# ALCops .NET tool
 
-[![NuGet](https://img.shields.io/nuget/v/ALCops.Mcp?logo=nuget&label=NuGet)](https://www.nuget.org/packages/ALCops.Mcp)
-[![NuGet Downloads](https://img.shields.io/nuget/dt/ALCops.Mcp?logo=nuget&label=Downloads)](https://www.nuget.org/packages/ALCops.Mcp)
-[![Build](https://img.shields.io/github/actions/workflow/status/ALCops/mcp-server/build-and-release.yml?logo=github&label=Build)](https://github.com/ALCops/mcp-server/actions)
-[![License](https://img.shields.io/github/license/ALCops/mcp-server)](LICENSE)
+The `alcops` command brings ALCops' code analysis and code fixes to AI agents, as an MCP server, and to scripts and CI pipelines, as a command line. The ALCops VS Code extension starts the same tool for the agents in VS Code. One .NET tool, published on NuGet as `ALCops`.
 
-An [MCP](https://modelcontextprotocol.io/) server that brings AL **code fixes** to AI assistants, and re-exposes Microsoft's own AL MCP tools alongside them. Lets Claude, Cursor, and other MCP clients compile Business Central AL projects, browse rules, and apply fixes — all without leaving the conversation.
+> **Status:** design phase. This repository holds the design and, as the starting point of the work, the 0.x code of [ALCops/mcp-server](https://github.com/ALCops/mcp-server) (package `ALCops.Mcp`, command `alcops-mcp`) with its history. Releases of 0.x keep coming from mcp-server until this tool's first alpha (WP10). Release 1.0.0 replaces `ALCops.Mcp` and the npm package `@alcops/core`. Nothing here is usable yet.
 
-Microsoft's `almcp` covers compiling, diagnostics, symbols, publishing, tests and translations, but has no code-fix capability at all (its LSP mode explicitly advertises `CodeActionProvider = false`) and no way to enumerate rules. Those two gaps are what this server adds; everything else it proxies straight through, so you get one endpoint instead of two.
+---
 
-## Quick Start
+## Contents
 
-```sh
-dotnet tool install -g Microsoft.Dynamics.BusinessCentral.Development.Tools
-dotnet tool install -g ALCops.Mcp
+1. [What the tool does](#1-what-the-tool-does)
+2. [How it fits together](#2-how-it-fits-together)
+3. [Platforms and requirements](#3-platforms-and-requirements)
+4. [Working on the tool](#4-working-on-the-tool)
+5. [Documentation](#5-documentation)
+6. [Related repositories](#6-related-repositories)
+
+## 1. What the tool does
+
+| Command | What it does | Needs BC DevTools |
+|---|---|---|
+| `alcops mcp` | MCP server for AI agents, with six tools: `add_project`, `analyze`, `list_rules`, `get_fixes`, `apply_fix`, `apply_fix_all` | Yes, 18 or later |
+| `alcops analyze` | Compiler and analyzer diagnostics of AL projects, or of the files given, as one JSON document | Yes |
+| `alcops rules` | The rules of the configured analyzers | Yes |
+| `alcops fixes` | The code fixes available for one diagnostic | Yes |
+| `alcops fix` | Apply one code fix | Yes |
+| `alcops fix-all` | Apply a code fix to every occurrence of a rule in a project or file | Yes |
+| `alcops detect-tfm` | The target framework of a Business Central compiler, from a BC artifact URL, the VS Marketplace, the NuGet DevTools or a local compiler folder | No |
+| `alcops download` | Download the ALCops analyzers that match a target framework | No |
+
+The MCP tools and the commands return the same JSON. Symbols, build, publish and tests stay with Microsoft's AL MCP server, which agents register next to ALCops ([D8](docs/adr/0008-no-almcp-proxy.md)).
+
+## 2. How it fits together
+
+```
+VS Code
+  AL Language extension      compiler, language server, build, diagnostics, symbols, publish, debug
+  ALCops VS Code extension   installs the analyzers; downloads this tool and starts "alcops mcp"
+                             with the AL extension's DevTools; applies the tool's edits
+Agents (GitHub Copilot CLI, Claude Code, Codex)
+  Microsoft's AL MCP server  build, symbols, publish, tests
+  alcops mcp                 analyze, rules, code fixes
+Scripts and CI
+  alcops analyze | fix-all | detect-tfm | download
 ```
 
-Add to your `.mcp.json` (Claude Code) or `claude_desktop_config.json` (Claude Desktop):
+The design is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-```json
-{
-  "mcpServers": {
-    "alcops": {
-      "command": "alcops-mcp"
-    }
-  }
-}
-```
+## 3. Platforms and requirements
 
-## Requirements
+- Windows, Linux and macOS, on x64 and arm64 ([D7](docs/adr/0007-windows-linux-and-macos-are-first-class-platforms.md)).
+- .NET 10. The runtime runs the tool. The SDK installs it with `dotnet tool install -g ALCops`, or runs it without installing with `dnx ALCops`.
+- BC DevTools 18 or later for the code commands. `detect-tfm` and `download` need none.
 
-- [.NET 10.0](https://dotnet.microsoft.com/download/dotnet/10.0) SDK or Runtime
-- BC Development Tools **v18.0 or higher** from the `Microsoft.Dynamics.BusinessCentral.Development.Tools` dotnet tool. Alternatively, point `--devtools-path` or `BCDEVELOPMENTTOOLSPATH` at any directory containing the DevTools DLLs (e.g. the AL VS Code extension's `bin/<platform>` folder).
+## 4. Working on the tool
 
-> **Note:** v16 and earlier are not supported — the BC Development Tools DLLs introduced breaking API changes in v17. `almcp` also first shipped in v17, so on an older toolchain only the native tools below are available.
+The plan is [docs/work-packages.md](docs/work-packages.md): WP00 to WP13 with goal, inputs, deliverables, acceptance criteria and dependencies, and the conventions for pull requests, tests, CI, branches and versions. Each work package is an issue on the project board, which is the only place that tracks status.
 
-### Platform support
+Decisions are records under [docs/adr/](docs/adr/README.md). A new design question becomes an issue labeled `decision` and closes with a new record.
 
-| OS | How `almcp` is launched | Notes |
-|----|-------------------------|-------|
-| Windows | Native `almcp.exe` | Ships in the nupkg. |
-| Linux | `dotnet almcp.dll` | The nupkg has no extension-less launcher; the server falls back to the dotnet host automatically. |
-| macOS | `dotnet almcp.dll` | Same as Linux. |
+Build and test instructions are in [AGENTS.md](AGENTS.md). Every pull request carries the tests for its change, and the command line, the MCP tools, the `--config` schema, the edit host protocol and the launch line are contracts pinned by snapshot tests ([D23](docs/adr/0023-five-public-contracts-under-semver-and-the-engine-stays-internal.md)).
 
-The native tools (`list_rules`, `get_fixes`, `apply_fix`, `apply_fix_all`) work on every OS regardless of `almcp` availability. `analyze` wraps `al_compile` and therefore needs `almcp`.
+## 5. Documentation
 
-## Tools
+| Document | What it is |
+|---|---|
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | The target design: hosts, components, commands, configuration, projects, compilation, tools, writers and the edit host, packaging, platforms, the host contract, what moves from `mcp-server`, migration from 0.x and open questions. |
+| [docs/adr/README.md](docs/adr/README.md) | Decision records D1 to D27, one per decision, with rationale and rejected alternatives. |
+| [docs/reference/findings.md](docs/reference/findings.md) | Verified facts F1 to F30 with their evidence: Microsoft's AL tooling, the 0.x server, the BC SDK at the compile floor, NuGet and the other ALCops repositories. |
+| [docs/work-packages.md](docs/work-packages.md) | The plan: WP00 to WP13, their dependencies, and related work in other repositories. |
 
-### Native (this server)
+## 6. Related repositories
 
-| Tool | Description |
-|------|-------------|
-| `list_rules` | List analyzer rules with metadata (ID, title, severity, category, cop). |
-| `get_fixes` | Get available code fixes for a specific diagnostic at a location. Returns `{ diagnosticId, filePath, line, column, fixes: [{ equivalenceKey, title, providerName }] }`; when nothing matches, the error `NotFound` with a `reason` (see [Errors](#errors)). You need a fix's `equivalenceKey` only when a rule offers several fixes; otherwise `apply_fix` can be called directly. A listed fix can still be refused by `apply_fix` / `apply_fix_all` as `NotFound` with reason `UnsupportedFix` when it adds, removes or renames files or edits a file outside the project. |
-| `apply_fix` | Apply a code fix to resolve a diagnostic. `equivalenceKey` is optional: without it the rule's single fix is applied, and a rule with several distinct fixes is the error `Ambiguous` with `candidates`. Returns `{ applied, dryRun, diagnosticId, fixTitle, equivalenceKey, filePath, changes }`: `equivalenceKey` is the key that was applied and `changes` lists every file the fix changes as `{ filePath, diff, truncated }` (see [Previewing a fix](#previewing-a-fix)). With `dryRun: true` nothing is written and `applied` is `false`. Writes the fixed content to disk unless the file changed after the fix was computed (error `Stale`). A fix that edits several files writes all of them or none (`Stale` if any of them changed); a fix that adds, removes or renames files, or edits a file outside the project, is `NotFound` with `reason: UnsupportedFix` and nothing is written; a file that cannot be read, decoded or written is `Faulted` with `reason` `ReadFailed`, `UnsupportedEncoding` or `WriteFailed`. The write is atomic (sibling temp file renamed over the target) and keeps the file's encoding, BOM and line endings. |
-| `apply_fix_all` | Apply a code fix to every occurrence of a diagnostic rule across a project or a single file (like VS Code's "Fix all in workspace"). Writes to disk unless `dryRun` is set. `changes` (`{ filePath, diff, truncated }`) describes exactly the files in `filesChanged`: every computed change on a dry run, the written files otherwise, none after a rolled-back batch, except files the rollback could not restore, which stay in `filesChanged`; `conflicts` carry no diff. A rule with several distinct fixes and no `equivalenceKey` is the error `Ambiguous` with `candidates`. Every file the fix changes is written, including side edits to files without an occurrence; a fix that adds, removes or renames files, or edits a file outside the project, is `NotFound` with `reason: UnsupportedFix` and nothing is written. A fix-all whose changes include side edits to files without an occurrence is written all or none: if any file has a phase-1 conflict, nothing is written (`applied: false`, every stale file in `conflicts`, every occurrence in `unfixedDiagnostics`). Zero occurrences is a success (`applied: false`, `diagnosticsFound: 0`), except a rule the project ruleset suppresses (`NotFound` with `reason: SuppressedByRuleset`) or one that no loaded analyzer reports (`NotFound` with `reason: NoAnalyzerForRule`). Files that changed on disk mid-operation are skipped and listed in `conflicts`; the rest are written as one batch — if any write fails, every file already written in that call is restored and nothing from the batch is kept. A batch that fails and is rolled back is a normal (non-`isError`) result with `applied: false`, the failure in `message` and every staged file in `conflicts`, because the per-file outcome is in the body; only argument, lookup and single-file write failures use the error envelope. |
-| `analyze` | Compile with all configured analyzers and return structured cop + compiler diagnostics (analyzer, hasFix, filters, summary). Wraps `al_compile` with `onlyErrors: false`; needs `almcp`. |
-
-### Proxied from Microsoft's `almcp`
-
-`al_compile`, `al_build`, `al_getdiagnostics`, `al_addproject`, `al_downloadsymbols`, `al_symbolsearch`, `al_symbolrelations`, `al_getpackagedependencies`, `al_inspectpage`, `al_publish`, `al_run_tests`, `al_searchtranslations`, `al_writetranslation`, `al_auth_login`, `al_auth_logout` — the exact set depends on your installed version.
-
-`almcp` is started in the background, so the native tools are available the moment the server comes up; the `al_*` tools appear once it has loaded your project (the server sends `tools/list_changed`, and hosts that don't support it see them on their next tool listing).
-
-Pass `--no-proxy` to serve only the native tools. Use it when your agent already registers Microsoft's `almcp` itself, so the `al_*` tools don't show up twice.
-
-> **`al_compile` defaults to `onlyErrors: true`.** Nearly every ALCops rule is a *warning*, so pass `options: { onlyErrors: false }` or you will see no cop diagnostics at all. The flag lives inside the `options` object; a top-level `onlyErrors` is ignored. The native `analyze` tool does this for you and adds filtering, sorting and `hasFix` metadata.
-
-### Previewing a fix
-
-Pass `dryRun: true` to `apply_fix` or `apply_fix_all` to see what a fix would change without writing anything. Both tools return the same `changes` on a real write, so the result always shows what was written. Each entry's `diff` is a unified diff of hunks only (`@@ -a,b +c,d @@` headers with ` `, `-` and `+` lines and 3 lines of context, no `---`/`+++` header since `filePath` is beside it); lines are compared without their line endings, so an empty `diff` with the file listed means only line endings changed. A diff longer than 200 KB (200 × 1024 characters) is cut at a line boundary and has `truncated: true`; a truncated diff keeps its original hunk headers, so their counts can exceed the lines shown, and an empty `diff` with `truncated: true` means the first changed line alone exceeds the cap.
-
-### Verifying a fix
-
-After `apply_fix` or `apply_fix_all`, call `analyze` (preferred) or `al_compile` with `options.onlyErrors: false` to confirm the diagnostic is gone. Both await almcp's internal file watcher, which normally sees the write before the compile starts. The watcher gate is not debounced, so on slow file systems or right after a large `apply_fix_all` a second call may be needed. Do **not** use `al_getdiagnostics` for this: it returns cached compilation results rather than re-analyzing, and will report stale (or empty) diagnostics. `al_build` does not await the watcher. Only restarting the server gives a fully fresh almcp workspace.
-
-**Editing between calls:** `get_fixes`, `apply_fix` and `apply_fix_all` re-read `.al` files that changed on disk before every call (only changed files are re-parsed), so you can edit files between `get_fixes` and `apply_fix`, and neither tool will overwrite a file that no longer matches the text its fix was computed from.
-
-**How files are written:** each fixed file is written to a sibling `<file>.al.<id>.alcops.tmp` and then renamed over the original, so a crash or a full disk never leaves a truncated `.al` file. The file's encoding is detected from its byte-order mark and kept: UTF-8 with or without BOM, UTF-16 and UTF-32 come back exactly as they were, and line endings are untouched. Each file is decoded strictly in its detected encoding (UTF-8 when there is no BOM): a file holding bytes that are invalid in that encoding, such as a legacy Windows-1252 file or a stray Windows-1252 byte in a UTF-8 file with BOM, is never re-encoded; the fix is refused with `UnsupportedEncoding` instead. Every entry in `apply_fix_all`'s `conflicts` carries a `kind` (`StaleFile`, `UnsupportedEncoding`, `ReadFailed`, `WriteFailed`, `RolledBack`, `NotWritten`); `apply_fix` reports `StaleFile` as the error `Stale` and the other kinds as `Faulted` with that kind as `reason`. No backup files are created. A stray `*.alcops.tmp` left by an interrupted write is removed the next time the project is loaded or refreshed.
-
-## Errors
-
-Every native tool reports a failure the same way: the MCP result has `isError: true`, and its single text block holds one JSON envelope. A successful result never sets `isError`. The full JSON stays in the text block, so a client that hides error results still has the message.
-
-```json
-{ "error": "NotFound", "message": "No LC0020 at C:\\src\\MyPage.al:12:17; re-run analyze and use its line/column.", "reason": "NoDiagnosticAtPosition", "filePath": "C:\\src\\MyPage.al", "diagnosticId": "LC0020" }
-```
-
-| Field | Present |
-|-------|---------|
-| `error` | Always; one of the codes below. |
-| `message` | Always; human-readable. |
-| `reason` | For `NotFound`, `Unavailable`, and a `Faulted` write. |
-| `candidates` | For `Ambiguous` and `NotFound` / `NoFixForEquivalenceKey`: `[{ equivalenceKey, title, providerName }]`. |
-| `filePath`, `diagnosticId` | When the error concerns one file or rule. |
-| `detail` | For `Faulted` from an exception (its full type name) and `Unavailable` / `AlmcpCallFailed` (the text almcp returned). |
-
-| `error` | Meaning | What to do | `reason` |
-|---------|---------|------------|----------|
-| `Invalid` | The arguments are unusable as given: unknown `scope`, missing `filePath`, `limit` not positive, a `projectPath` that is not an AL project folder, or (for `analyze` and `list_rules`) not one of the projects the server was started with. | Fix the call. | – |
-| `NotFound` | Nothing matched. | `NoDiagnosticAtPosition`: re-run `analyze` and use its line/column. `NoFixForEquivalenceKey`: pick a key from `candidates`. `UnsupportedFix` (the fix adds, removes or renames files, or edits a file outside the project): stop; apply that fix in VS Code or by hand. Otherwise stop; there is nothing to fix. | `NoFixProvider`, `FileNotInProject`, `NoAnalyzerForRule`, `SuppressedByRuleset`, `SuppressedByPragma`, `NoDiagnosticAtPosition`, `NoFixForDiagnostic`, `NoFixForEquivalenceKey`, `UnsupportedFix` |
-| `Ambiguous` | `apply_fix` or `apply_fix_all` was called without `equivalenceKey`, and the rule offers several distinct fixes; `candidates` lists them. | Pass one `equivalenceKey` verbatim, or ask the user. | – |
-| `Stale` | The file changed or was deleted after the fix was computed; nothing was written. | Re-run the call. | – |
-| `Unavailable` | A dependency is down. | Report it; do not retry in a loop. | `NoProxy` (`--no-proxy`), `AlmcpNotFound`, `AlmcpNotReady`, `AlmcpCallFailed` (also covers errors `al_compile` itself reports) |
-| `Faulted` | An unexpected exception, or a write that was refused or failed. | Report it, including `message`. | `UnsupportedEncoding`, `ReadFailed`, `WriteFailed` for writes; none for exceptions |
-
-`candidates` holds one entry per distinct `equivalenceKey`: when two providers offer the same key, the first one wins, and that is also the one a key match applies. A key is `""` when the provider sets none; pass it back as is. The proxied `al_*` tools are not covered by this envelope: their errors pass through from `almcp` unchanged.
-
-## Analyzers
-
-**Microsoft cops and third-party analyzers are never bundled.** The server loads exactly what your project configures via `al.codeAnalyzers` in `.vscode/settings.json` — BC's standard cops (`${CodeCop}`, `${UICop}`, `${PerTenantExtensionCop}`, `${AppSourceCop}`) and any third-party analyzer resolve from the DevTools directory. AL-Go's `rulesetFile` and the `custom.ruleset.json` / `app.ruleset.json` conventions are honored too.
-
-This is deliberate: bundling pinned cop DLLs beside whatever `Nav.CodeAnalysis` you have installed is what produced `AD0001` / `MissingMethodException` failures ([#10](https://github.com/ALCops/mcp-server/issues/10)).
-
-### ALCops analyzer provisioning
-
-ALCops' own analyzers (`${analyzerFolder}ALCops.*.dll`) are provisioned automatically at every startup. The server detects the installed DevTools' target framework (e.g. `net10.0`), and on the first start downloads the latest stable [ALCops.Analyzers](https://www.nuget.org/packages/ALCops.Analyzers) NuGet package, extracts the matching `lib/<tfm>/` folder, and caches the DLLs under `~/.alcops/analyzers/<tfm>/<version>/`. On later starts the newest cached version is used immediately so `almcp` launches without waiting on NuGet; a NuGet check and any download run in the background and a newer version is used on the **next** start. Older cached versions are left in place.
-
-Configure with `--alcops-analyzers` or the `ALCOPS_ANALYZERS` environment variable:
-
-| Value | Behaviour |
-|-------|-----------|
-| `latest` (default) | Newest cached stable release; a newer one is fetched in the background for the next start (the first run downloads before starting). |
-| `prerelease` | Highest version including prereleases from cache; a newer one is fetched in the background for the next start (the first run downloads before starting). |
-| `<version>` (e.g. `1.2.0`) | Pin to a specific version (no index lookup). |
-| `off` | Disable provisioning entirely. |
-
-Set `ALCOPS_ANALYZERS_CACHE` to override the default cache directory (`~/.alcops/analyzers`).
-
-When NuGet is unreachable or slow, the newest previously cached version for the target TFM is used with a warning. When no cache exists, the server starts without ALCops analyzers and logs a message with manual provisioning instructions.
-
-The recommended `al.codeAnalyzers` configuration:
-
-```json
-{
-  "al.codeAnalyzers": [
-    "${CodeCop}",
-    "${analyzerFolder}ALCops.LinterCop.dll"
-  ]
-}
-```
-
-The same analyzer, ruleset and `al.packageCachePath` configuration is passed to the child `almcp` at startup, so `al_compile` and `get_fixes` always agree about which rules run, which are suppressed, and where symbols come from.
-
-Browse the ALCops rules reference at [alcops.dev/docs/analyzers](https://alcops.dev/docs/analyzers/).
-
-## BC DevTools Resolution
-
-The DevTools DLLs and `almcp` live in the same directory, so one lookup serves both. On startup the server searches, in order, and logs which one won:
-
-1. `--devtools-path <dir>`
-2. `BCDEVELOPMENTTOOLSPATH` environment variable
-3. dotnet tool store (`~/.dotnet/tools/.store/…`) — highest version wins
-
-The AL VS Code extension is no longer probed. If you use it as your only DevTools source, point `--devtools-path` at its `bin/<platform>` folder.
-
-If none match, the server exits with the exact install command and a list of what was checked, rather than starting up degraded. The DevTools themselves are never downloaded at runtime — only ALCops' own analyzers are provisioned from NuGet (see [Analyzers](#analyzers) above).
-
-## CLI Options
-
-| Option | Description |
-|--------|-------------|
-| `--devtools-path <dir>` | Use this BC DevTools directory instead of probing. |
-| `--projects <dir>[;<dir>]` | Work on these projects instead of scanning down from the working directory for `app.json`. A directory that is not itself a project is scanned for projects beneath it; entries with none are ignored with a warning. |
-| `--no-proxy` | Serve only the native tools; do not start `almcp`. |
-| `--alcops-analyzers <mode>` | `latest` (default), `prerelease`, a pinned version, or `off`. See [Analyzers](#analyzers). |
-
-Arguments `almcp` understands — `--codeanalyzers`, `--rulesetpath`, `--settingspath`, `--enablecodeanalysis`, `--enableexternalrulesets`, `--locale`, `--noauth`, `--nolog` and friends — are forwarded to the child process and override anything discovered from your project.
-
-## Contributing
-
-Contributions are welcome! Whether it's a new tool, a bug report, or a pull request — all input helps.
-
-- 🐛 **Report a bug** — File an [Issue](https://github.com/ALCops/mcp-server/issues/new)
-- 🔧 **Submit a PR** — Fork the repo, create a branch, and open a pull request
+| Repository | Relation |
+|---|---|
+| [Analyzers](https://github.com/ALCops/Analyzers) | The rules, published as `ALCops.Analyzers`. The tool downloads them at runtime and never bundles them ([D21](docs/adr/0021-analyzers-are-never-bundled.md)). |
+| [mcp-server](https://github.com/ALCops/mcp-server) | The 0.x MCP server. Its code and history are the starting point of this repository ([D4](docs/adr/0004-a-new-repository-dotnet-tool-takes-over-from-mcp-server.md)); it ships 0.x fixes until the first alpha of this tool and is archived at 1.0. |
+| [npm-package](https://github.com/ALCops/npm-package) | `@alcops/core`. Its `detect-tfm` and `download` commands move into this tool, and the package is deprecated at 1.0 ([D5](docs/adr/0005-the-tool-absorbs-detect-tfm-and-download-and-the-npm-package-is-retired.md)). |
+| [azure-devops-extension](https://github.com/ALCops/azure-devops-extension) | Takes over the `@alcops/core` code it bundles today ([D5](docs/adr/0005-the-tool-absorbs-detect-tfm-and-download-and-the-npm-package-is-retired.md)). |
+| [vscode-extension](https://github.com/ALCops/vscode-extension) | Starts this tool as its MCP server and applies its edits (D15 to D18). |
+| [alcops.dev](https://github.com/ALCops/alcops.dev) | The documentation site. |
+| habit-hooks-al (design phase, not yet on GitHub) | Uses `alcops analyze` as its only detector; its requirements R1 to R13 shaped D25 and D26. |
+| The `al` plugin of the `arthurvdv` Claude Code plugin marketplace | Registers the MCP server for Claude Code; moves from `alcops-mcp` to `alcops mcp` with `add_project` (D24, D27). |
 
 ## License
 
-This project is licensed under the [MIT License](LICENSE).
+MIT, like the other ALCops repositories. See [LICENSE](LICENSE).

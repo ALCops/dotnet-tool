@@ -1,8 +1,21 @@
 version: 2
 updates:
   - package-ecosystem: nuget
-    directory: /tests/ALCops.Mcp.Tests
+    directory: /
     schedule:
       interval: weekly
-    allow:
-      - dependency-name: ALCops.Analyzers
+      day: monday
+    groups:
+      nuget-minor-and-patch:
+        update-types: [minor, patch]
+    ignore:
+      # The BC DevTools version is the compile floor, chosen on purpose (D22).
+      - dependency-name: Microsoft.Dynamics.BusinessCentral.Development.Tools
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      actions-minor-and-patch:
+        update-types: [minor, patch]

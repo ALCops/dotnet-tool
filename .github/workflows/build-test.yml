@@ -1,29 +1,48 @@
-name: Build & Test
+name: Build and Test
+
+# Reusable: build and test at the lowest supported BC DevTools version on Ubuntu, Windows
+# and macOS, then run the prebuilt Ubuntu test binary against every newer DevTools version
+# with the three DevTools DLLs hot-swapped (the compatibility matrix).
 
 on:
   workflow_call:
+    inputs:
+      draft-check:
+        description: "Skip the run for draft pull requests"
+        required: false
+        type: boolean
+        default: true
+      publish-report:
+        description: "Publish the unified test report to this run's summary and fail the run on test failures (keep false for pull requests; they report through the Test Report workflow)"
+        required: false
+        type: boolean
+        default: false
     outputs:
       matrix:
-        description: "The test matrix JSON (for downstream jobs)"
+        description: "The test matrix JSON"
         value: ${{ jobs.setup.outputs.matrix }}
       lowest-version:
-        description: "The lowest stable BC DevTools version (used for compilation)"
+        description: "The lowest stable BC DevTools version (the compile floor)"
         value: ${{ jobs.setup.outputs.lowest-version }}
+  workflow_dispatch:
+
+env:
+  DOTNET_NOLOGO: true
 
 permissions:
   contents: read
-  checks: write
 
 jobs:
   setup:
+    if: ${{ !inputs.draft-check || github.event.pull_request.draft == false }}
     runs-on: ubuntu-latest
-    name: Setup Test Matrix
+    name: Setup test matrix
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
       lowest-version: ${{ steps.matrix.outputs.lowest-version }}
 
     steps:
-      - name: Query NuGet for available BC DevTools versions
+      - name: Query NuGet for the BC DevTools versions
         id: matrix
         shell: bash
         run: |
@@ -31,7 +50,7 @@ jobs:
           VERSIONS_JSON=$(curl -sf "https://api.nuget.org/v3-flatcontainer/${PACKAGE}/index.json")
 
           MATRIX=$(echo "$VERSIONS_JSON" | python3 -c "
-          import sys, json, re
+          import sys, json
 
           data = json.load(sys.stdin)
           all_versions = data['versions']
@@ -61,28 +80,20 @@ jobs:
           matrix = {'include': [{'version': v} for v in versions]}
           print(f'matrix={json.dumps(matrix)}')
           print(f'lowest-version={lowest}')
+          print(f'Versions: {len(stable)} stable, {len(upcoming_betas)} upcoming prerelease; floor {lowest}', file=sys.stderr)
           ")
 
           echo "$MATRIX" | head -1 >> "$GITHUB_OUTPUT"
           echo "$MATRIX" | tail -1 >> "$GITHUB_OUTPUT"
 
-          # Log for debugging
-          echo "$VERSIONS_JSON" | python3 -c "
-          import sys, json
-          data = json.load(sys.stdin)
-          stable = [v for v in data['versions'] if '-' not in v]
-          pre = [v for v in data['versions'] if '-' in v]
-          highest = max(stable, key=lambda v: tuple(int(p) for p in v.split('.'))  ) if stable else 'none'
-          upcoming = [v for v in pre if tuple(int(p) for p in v.split('-')[0].split('.')) >= tuple(int(p) for p in highest.split('.'))] if highest != 'none' else []
-          print(f'Stable versions: {len(stable)}, Upcoming betas: {len(upcoming)}, Total: {len(stable) + len(upcoming)}')
-          print(f'Highest stable: {highest}')
-          if upcoming: print(f'Upcoming betas: {upcoming}')
-          "
-
   build:
-    runs-on: ubuntu-latest
-    name: Build
+    name: Build and test at the floor (${{ matrix.os }})
     needs: setup
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
 
     steps:
       - uses: actions/checkout@v4
@@ -98,7 +109,19 @@ jobs:
       - name: Build against BC DevTools v${{ needs.setup.outputs.lowest-version }} (lowest stable)
         run: dotnet build --configuration Release -p:BcDevToolsVersion=${{ needs.setup.outputs.lowest-version }}
 
-      - name: Upload test artifacts
+      - name: Test
+        run: dotnet test --configuration Release --no-build --logger "trx;LogFileName=results-floor-${{ matrix.os }}.trx"
+
+      - name: Upload test results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results-floor-${{ matrix.os }}
+          path: "**/*.trx"
+          retention-days: 7
+
+      - name: Upload the test build for the version matrix
+        if: matrix.os == 'ubuntu-latest'
         uses: actions/upload-artifact@v4
         with:
           name: test-build
@@ -109,6 +132,8 @@ jobs:
     runs-on: ubuntu-latest
     name: "Test (v${{ matrix.version }})"
     needs: [setup, build]
+    # The matrix is informational until WP02 settles it: a new prerelease that breaks a test
+    # shows in the test report, and does not block the floor legs above.
     continue-on-error: true
 
     strategy:
@@ -141,7 +166,7 @@ jobs:
           unzip -joq /tmp/bcdevtools.nupkg "tools/net10.0/any/*.dll" -d /tmp/bcdevtools/ 2>/dev/null || true
           unzip -joq /tmp/bcdevtools.nupkg "lib/net8.0/*.dll" -d /tmp/bcdevtools/ 2>/dev/null || true
           unzip -joq /tmp/bcdevtools.nupkg "lib/net10.0/*.dll" -d /tmp/bcdevtools/ 2>/dev/null || true
-          # Full extraction with directory structure — almcp needs all sibling files (runtimeconfig,
+          # Full extraction with directory structure: almcp needs all sibling files (runtimeconfig,
           # deps.json) to launch via `dotnet almcp.dll`. BCDEVELOPMENTTOOLSPATH points here.
           unzip -qo /tmp/bcdevtools.nupkg "tools/net10.0/any/*" -d /tmp/bcdevtools-full 2>/dev/null || true
           if [ -d "/tmp/bcdevtools-full/tools/net10.0/any" ]; then
@@ -153,9 +178,8 @@ jobs:
 
       - name: Replace BC DevTools DLLs in test build
         run: |
-          # Overwrite the compile-time DLLs with the target version's DLLs.
-          # The binary was compiled against the lowest version; we now test it
-          # against v${{ matrix.version }} to detect runtime incompatibilities.
+          # The binary was compiled against the lowest version; it now runs against
+          # v${{ matrix.version }} to detect runtime incompatibilities.
           echo "Replacing BC DevTools DLLs in test-build/ with v${{ matrix.version }}..."
           cp /tmp/bcdevtools/Microsoft.Dynamics.Nav.CodeAnalysis.dll test-build/
           cp /tmp/bcdevtools/Microsoft.Dynamics.Nav.CodeAnalysis.Workspaces.dll test-build/
@@ -166,7 +190,7 @@ jobs:
           BCDEVELOPMENTTOOLSPATH: ${{ env.BCDEVTOOLS_FULL }}
           ALCOPS_TESTS_REQUIRE_ALMCP: ${{ env.BCDEVTOOLS_FULL && '1' || '' }}
         run: |
-          echo "Testing pre-built binary with BC DevTools v${{ matrix.version }}"
+          echo "Testing the prebuilt binary with BC DevTools v${{ matrix.version }}"
           if [ -n "$BCDEVELOPMENTTOOLSPATH" ]; then
             echo "almcp-backed tests enabled (BCDEVELOPMENTTOOLSPATH=$BCDEVELOPMENTTOOLSPATH)"
           else
@@ -184,28 +208,36 @@ jobs:
 
   report:
     runs-on: ubuntu-latest
-    name: Test Report
-    needs: test
-    if: always()
+    name: Collect test results
+    needs: [build, test]
+    if: always() && needs.build.result != 'skipped'
     permissions:
       contents: read
       actions: read
       checks: write
 
     steps:
-      - uses: actions/checkout@v6
-
       - name: Download all test results
         uses: actions/download-artifact@v4
         with:
           pattern: test-results-*
+          path: test-results
           merge-multiple: true
 
-      - name: Publish Test Results
+      # One artifact for the Test Report workflow (pull requests, fork-safe).
+      - name: Upload the merged results
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: test-results/**/*.trx
+          retention-days: 7
+
+      - name: Publish test report
+        if: inputs.publish-report
         uses: dorny/test-reporter@v2
         with:
-          name: BC DevTools Compatibility
-          path: "**/*.trx"
+          name: Test results
+          path: "test-results/**/*.trx"
           reporter: dotnet-trx
           list-suites: failed
           list-tests: failed

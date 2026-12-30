@@ -1,0 +1,56 @@
+name: Pull Request
+
+on:
+  pull_request:
+    branches:
+      - main
+      - "release/**"
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - "src/**"
+      - "tests/**"
+      - "**/*.sln"
+      - "**/*.csproj"
+      - "**/*.props"
+      - "**/*.targets"
+      - "global.json"
+      - "nuget.config"
+      - "GitVersion.yml"
+      - ".github/workflows/**"
+      - ".github/actions/**"
+
+# A new push supersedes the run for the previous commit; cancelling it also keeps
+# test-report.yml (which skips cancelled runs) from reporting stale results.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  build-and-test:
+    # Skip when a release branch is merged back into main.
+    if: |
+      !(github.base_ref == 'main' && startsWith(github.head_ref, 'release/'))
+    uses: ./.github/workflows/build-test.yml
+    with:
+      draft-check: true
+
+  # The one status check the ruleset on main requires. pull-request-no-code.yml
+  # reports the same check for pull requests that touch no code.
+  ci-result:
+    name: CI result
+    runs-on: ubuntu-latest
+    needs: build-and-test
+    if: always()
+    steps:
+      - name: Evaluate
+        shell: bash
+        run: |
+          echo "build-and-test: ${{ needs.build-and-test.result }}"
+          case "${{ needs.build-and-test.result }}" in
+            success|skipped) exit 0 ;;
+            *) exit 1 ;;
+          esac

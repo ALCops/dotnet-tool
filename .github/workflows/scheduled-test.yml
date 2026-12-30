@@ -1,5 +1,7 @@
 name: Scheduled Compatibility Test
 
+# Weekly: the floor on all three operating systems and the full BC DevTools version
+# matrix on Ubuntu, with the report published to the run summary.
 on:
   schedule:
     - cron: "0 6 * * 1" # Every Monday at 06:00 UTC
@@ -11,6 +13,12 @@ permissions:
   actions: read
 
 jobs:
-  test:
+  build-and-test:
     uses: ./.github/workflows/build-test.yml
-
+    permissions:
+      contents: read
+      checks: write
+      actions: read
+    with:
+      draft-check: false
+      publish-report: true

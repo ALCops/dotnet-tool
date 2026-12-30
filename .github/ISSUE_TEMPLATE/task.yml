@@ -1,0 +1,24 @@
+name: Task or spin-off
+description: A PR-sized task of a work package, or work found while doing something else and kept out of that issue's scope on purpose.
+labels: [spin-off]
+type: Task
+body:
+  - type: input
+    id: origin
+    attributes:
+      label: Part of, or found while working on
+      placeholder: "#12"
+  - type: textarea
+    id: what
+    attributes:
+      label: What
+      description: What needs to be done. For a spin-off, also why it was not done in the originating issue.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance
+      value: |
+        - [ ]
+        - [ ] The PR carries the tests for its change.
