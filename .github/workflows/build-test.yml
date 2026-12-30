@@ -231,6 +231,10 @@ jobs:
           path: test-results/**/*.trx
           retention-days: 7
 
+      # The reporter needs the repository checkout to resolve the commit it reports on.
+      - uses: actions/checkout@v4
+        if: inputs.publish-report
+
       - name: Publish test report
         if: inputs.publish-report
         uses: dorny/test-reporter@v2
