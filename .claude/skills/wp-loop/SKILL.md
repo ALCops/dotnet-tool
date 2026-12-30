@@ -13,7 +13,7 @@ Repository: `ALCops/dotnet-tool`. Board: project 2 of the `ALCops` organization.
 - Project id `PVT_kwDODVKWvs4Bxpjp`
 - Status field `PVTSSF_lADODVKWvs4Bxpjpzhvguf0`: Todo `f75ad846`, In Progress `47fc9ee4`, Done `98236657`
 - Size field `PVTSSF_lADODVKWvs4Bxpjpzhvgu8A`: S `0eb8a66f`, M `caf8b194`, L `7ed7708d`
-- Order field (number) `PVTF_lADODVKWvs4Bxpjpzhvgu98`
+- Order field (number) `PVTF_lADODVKWvs4Bxpjpzhvgu98`: packages are spaced by ten (WP00 0, WP01 10, WP02 20, ... WP13 130); a sub-issue k of a package gets package order + k (1 to 9); a spin-off or needs-review item gets the owning package's order + 9. Use whole numbers only. Ties: lowest issue number first.
 
 Argument: `$ARGUMENTS` may name one package (`WP06`); then only that package is considered.
 
@@ -50,7 +50,7 @@ gh api -X POST repos/ALCops/dotnet-tool/issues -f title="WPnn.k: <task>" -f body
 gh api -X POST repos/ALCops/dotnet-tool/issues/<package>/sub_issues -F sub_issue_id=<id of the new issue>
 gh project item-add 2 --owner ALCops --url <issue url> --format json --jq .id
 gh project item-edit --project-id PVT_kwDODVKWvs4Bxpjp --id <item> --field-id PVTSSF_lADODVKWvs4Bxpjpzhvguf0 --single-select-option-id f75ad846
-gh project item-edit --project-id PVT_kwDODVKWvs4Bxpjp --id <item> --field-id PVTF_lADODVKWvs4Bxpjpzhvgu98 --number <package order + k/100>
+gh project item-edit --project-id PVT_kwDODVKWvs4Bxpjp --id <item> --field-id PVTF_lADODVKWvs4Bxpjpzhvgu98 --number <package order + k>
 ```
 
 If the package starts with an open question (its section says "decided at the start (open question k)"), decide it now as section 16 of `docs/ARCHITECTURE.md` recommends: the first sub-issue adds the decision record under `docs/adr/` with status "Proposed, taken by the loop, needs review", and you file a `needs-review` issue labeled `decision` that lists the alternatives and their costs. Then set the package to In Progress and continue with its first sub-issue.
