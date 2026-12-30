@@ -3,6 +3,8 @@ using System.IO.Pipes;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using ALCops.Mcp.Tests.Spikes.EditHost;
 using Xunit;
@@ -25,6 +27,9 @@ public sealed class EditHostTransportSpikeTests : IDisposable
     private static readonly int SunPathSize = OperatingSystem.IsMacOS() ? 104 : 108;
 
     private static readonly int LongestPathInNet = SunPathSize - 1;
+
+    /// <summary>The default encoder writes <c>é</c> as an escape, which would leave only ASCII for the server to read.</summary>
+    private static readonly JsonSerializerOptions RawUtf8 = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     private readonly ITestOutputHelper _output;
     private readonly CancellationTokenSource _cts = new(TimeSpan.FromSeconds(60));
@@ -61,19 +66,27 @@ public sealed class EditHostTransportSpikeTests : IDisposable
         Assert.Equal("één\nregel", (string?)reply["result"]!["text"]);
     }
 
-    /// <summary>A message larger than one read or one pipe buffer still arrives as one line, both ways.</summary>
+    /// <summary>
+    /// A message larger than one read or one pipe buffer still arrives as one line, both ways. The accents
+    /// go as raw UTF-8, and the repeated text is 13 bytes, so among chunks of any power of two up to 64 KB
+    /// there is one that ends inside an é.
+    /// </summary>
     [NodeFact]
     public async Task ALargeMessageArrivesAsOneLine()
     {
         var endpoint = Endpoint();
         using var server = await NodeServer.ListenAsync(endpoint, _output);
         await using var stream = await ConnectAsync(endpoint);
-        var text = string.Concat(Enumerable.Repeat("één regel ", 100_000));
+        const string Part = "één regels ";
+        Assert.Equal(13, Encoding.UTF8.GetByteCount(Part));
+        var text = string.Concat(Enumerable.Repeat(Part, 100_000));
+        var sent = LineOf(1, "echo", new JsonObject { ["text"] = text });
+        Assert.True(sent.AsSpan().IndexOf(Encoding.UTF8.GetBytes(text)) >= 0, "The text is not on the wire as raw UTF-8.");
 
         var watch = Stopwatch.StartNew();
         var first = await RequestAsync(stream, 1, "echo", new JsonObject { ["text"] = text });
         var second = await RequestAsync(stream, 2, "echo", new JsonObject { ["text"] = "after" });
-        Log("large message", $"{text.Length} characters there and back, then a small one, in {watch.ElapsedMilliseconds} ms");
+        Log("large message", $"{text.Length} characters in {sent.Length} bytes there and back, then a small one, in {watch.ElapsedMilliseconds} ms");
 
         Assert.Equal(text, (string?)first["result"]!["text"]);
         Assert.Equal(2, (int?)second["id"]);
@@ -240,6 +253,8 @@ public sealed class EditHostTransportSpikeTests : IDisposable
             var endpoint = Track(PathOf(length));
             using var server = await NodeServer.TryListenAsync(endpoint, _output);
             var files = Directory.GetFileSystemEntries("/tmp", _name + "*").Select(file => file.Length);
+            // Under its full name: a path that was cut short would listen too.
+            Assert.True(!server.IsListening || File.Exists(endpoint), $"Node listens, but there is no socket file of {length} bytes.");
             outcomes.Add((length, server.IsListening ? "listening" : (string)server.Outcome["code"]!));
             Log($"Node with {length} bytes", $"{outcomes[^1].Outcome}, socket files of {string.Join(", ", files)} bytes");
         }
@@ -258,8 +273,17 @@ public sealed class EditHostTransportSpikeTests : IDisposable
             crashed.Kill();
         Assert.True(File.Exists(endpoint));
 
-        var exception = await RecordAsync("connect to a stale socket file", () => ConnectAsync(endpoint));
+        var exception = await RecordAsync("Socket: connect to a stale socket file", () => ConnectAsync(endpoint));
         Assert.Equal(SocketError.ConnectionRefused, Assert.IsAssignableFrom<SocketException>(exception).SocketErrorCode);
+
+        // NamedPipeClientStream tries again when it's refused, so it doesn't tell this from a missing file.
+        await using (var pipe = new NamedPipeClientStream(".", endpoint, PipeDirection.InOut, PipeOptions.Asynchronous))
+        {
+            var watch = Stopwatch.StartNew();
+            exception = await RecordAsync("Pipe: connect to a stale socket file, time-out 500 ms", () => pipe.ConnectAsync(500, _cts.Token));
+            Log("Pipe: gave up after", $"{watch.ElapsedMilliseconds} ms");
+            Assert.IsType<TimeoutException>(exception);
+        }
 
         using (var refused = await NodeServer.TryListenAsync(endpoint, _output))
             Assert.Equal("EADDRINUSE", (string?)refused.Outcome["code"]);
@@ -452,10 +476,14 @@ public sealed class EditHostTransportSpikeTests : IDisposable
         }
     }
 
-    private async Task SendAsync(Stream stream, int id, string method, JsonObject? parameters = null)
+    private async Task SendAsync(Stream stream, int id, string method, JsonObject? parameters = null) =>
+        await stream.WriteAsync(LineOf(id, method, parameters), _cts.Token);
+
+    /// <summary>The bytes of one request, with its newline.</summary>
+    private static byte[] LineOf(int id, string method, JsonObject? parameters)
     {
         var request = new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["method"] = method, ["params"] = parameters };
-        await stream.WriteAsync(Encoding.UTF8.GetBytes(request.ToJsonString() + "\n"), _cts.Token);
+        return Encoding.UTF8.GetBytes(request.ToJsonString(RawUtf8) + "\n");
     }
 
     private async Task<JsonObject> RequestAsync(Stream stream, int id, string method, JsonObject? parameters = null)
