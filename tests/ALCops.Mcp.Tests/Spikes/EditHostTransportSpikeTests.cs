@@ -237,6 +237,7 @@ public sealed class EditHostTransportSpikeTests : IDisposable
     {
         var endpoint = Track(PathOf(SunPathSize));
         using var server = await NodeServer.ListenAsync(endpoint, _output);
+        Assert.True(File.Exists(endpoint));
 
         var exception = await RecordAsync("connect to a path that Node listens on", () => ConnectAsync(endpoint));
         Assert.IsType<ArgumentOutOfRangeException>(exception);
