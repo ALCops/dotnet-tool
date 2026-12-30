@@ -22,7 +22,7 @@ D14 stands. What it leaves to WP09 is under [For WP09](#for-wp09).
 The tests are in `tests/ALCops.Mcp.Tests/Spikes/EditHostTransportSpikeTests.cs` (`dotnet test --filter "Spike=b"`). Each one starts `EditHost/edit-host.cjs`, a throwaway Node server, on an endpoint of its own, and connects to it from .NET.
 
 - **The server** passes its argument to `net.Server.listen` as it is, reads one JSON-RPC message per line, and prints whether it listens or why not.
-- **The client** is `NamedPipeClientStream` on Windows and `Socket` with `UnixDomainSocketEndPoint` elsewhere. The tests with a server that is gone also run `NamedPipeClientStream` on Linux and macOS.
+- **The client** is `NamedPipeClientStream` on Windows and `Socket` with `UnixDomainSocketEndPoint` elsewhere. On Linux and macOS, the large message, the handshake and the tests with a server that is gone run over both classes.
 - **A crash** is `Process.Kill`: SIGKILL on Linux and macOS, `TerminateProcess` on Windows.
 - **The token** is set on the `ProcessStartInfo` of the server, which sends it back in the handshake.
 
@@ -43,7 +43,7 @@ The two Windows systems gave the same results.
 
 ### Request and reply
 
-A request gets its reply on all three systems. A message of a million characters with accents arrives complete in both directions, as raw UTF-8 and not as `\u00E9` escapes, and the next message on the connection still works. The server has to decode the stream and not each chunk (`setEncoding('utf8')` in Node), because a chunk can end inside a character. The token arrives in the handshake on all three, and only the child that was started with it has it.
+A request gets its reply on all three systems. A message of a million characters with accents arrives complete in both directions, as raw UTF-8 and not as `\u00E9` escapes, and the next message on the connection still works. That is 1.3 MB each way, with a read already waiting while the request is written; the server replies when it has the whole line. It works over `NamedPipeClientStream` on all three, and over `Socket` on Linux and macOS. The server has to decode the stream and not each chunk (`setEncoding('utf8')` in Node), because a chunk can end inside a character. The token arrives in the handshake over the same classes, and only the child that was started with it has it.
 
 ### A bare name and a full path
 
@@ -115,7 +115,7 @@ The messages:
 - **The extension checks the length before it listens**: at most 103 bytes of UTF-8 on macOS and 107 on Linux. `listen` succeeding proves nothing. When `os.tmpdir()` is too long, `/tmp` is the way out.
 - **The extension calls `server.close()` when it's deactivated**, which removes the file. After a crash the file stays in the temporary folder and does no harm.
 - **The tool removes the `\\.\pipe\` prefix on Windows** before it connects, or the protocol says that the bare name is passed. The specification has to choose one.
-- **One client class is enough**: `NamedPipeClientStream` takes a full path on Linux and macOS. The consequence is that a time-out is the only signal for the socket file of a crashed host, the same as for a missing one. `Socket` would say `ConnectionRefused`, but both cases mean `Unavailable`, so the tool doesn't need the difference.
+- **One client class is enough**: `NamedPipeClientStream` takes a full path on Linux and macOS, and it carried the handshake and the 1.3 MB message there as `Socket` did. The consequence is that a time-out is the only signal for the socket file of a crashed host, the same as for a missing one. `Socket` would say `ConnectionRefused`, but both cases mean `Unavailable`, so the tool doesn't need the difference.
 - **The tool sets a time-out on the connect.** An endpoint without a server, or with the socket file of a crashed one, otherwise makes the call wait forever.
 - **`Unavailable` covers** 0 bytes read before the reply is complete, `IOException`, `SocketException`, and `TimeoutException` on the connect. A path that is too long (`ArgumentOutOfRangeException`) is a mistake in the launch line, not a host that is gone.
 - **`Unavailable` after the request was sent doesn't mean that nothing was written.** The host can apply the edits and disappear before it replies. The message has to say so, and the tool must not send the request again by itself.
