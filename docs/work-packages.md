@@ -22,7 +22,7 @@ WP00 bootstrap (repository, code and history, docs, CI)
   -> WP01 spikes (a to f)
   -> WP02 settle the moved code
        -> WP03 MCP SDK 2.x                       (spike d)
-            -> WP04 build parity                 (spike a)
+            -> WP04 build parity                 (spikes a and f)
                  -> WP05 engine split
                       -> WP06 configuration and projects    (spike f)
                            -> WP07 analyze inside the tool
@@ -75,10 +75,10 @@ WP08, WP09, WP10, WP11 -> WP12 packaging and documentation (spike c)
 ## WP04. Build parity
 
 - **Goal:** the tool's compilation matches the real build.
-- **Inputs:** D12, F7, F12, F13, F15, F21, spike a.
-- **Deliverables:** [spike a](reference/spikes/a-missing-dependency-symbols.md)'s tests kept as regression tests, with the `Today_*` tests in `tests/ALCops.Mcp.Tests/Spikes/DependencySymbolsSpikeTests.cs` flipped to the parity outcome their messages state; one workspace for all projects on `FileBasedWorkspace`; references, compiler and parse options (`target` included), InternalsVisibleTo and probing paths from app.json; project references between loaded projects; an error on a dependency cycle and a report of duplicate app IDs; a reload when app.json, the package cache or the config changes; the fixture and symbol strategy for the parity tests decided at the start (open question 3).
-- **Acceptance:** the regression tests pass; a fixture of two apps, one depending on the other, compiles without missing symbols; a CI job compares the diagnostics with `al compile` on the fixtures.
-- **Depends on:** WP03, spike a.
+- **Inputs:** D12, D24, F7, F12, F13, F15, F21, spikes a and f.
+- **Deliverables:** [spike a](reference/spikes/a-missing-dependency-symbols.md)'s tests kept as regression tests, with the `Today_*` tests in `tests/ALCops.Mcp.Tests/Spikes/DependencySymbolsSpikeTests.cs` flipped to the parity outcome their messages state; one workspace for all projects on `FileBasedWorkspace`; references, compiler and parse options (`target` included), InternalsVisibleTo and probing paths from app.json; project references between loaded projects, made by one operation that runs after every add, at startup and at runtime, because the workspace never does it itself ([spike f](reference/spikes/f-late-added-project.md)): a symbol reference that a loaded project satisfies, by app ID and version, becomes a project reference; an error on a dependency cycle and a report of duplicate app IDs, both checked from app.json before a project enters the workspace; spike f's tests in `tests/ALCops.Mcp.Tests/Spikes/LateAddedProjectSpikeTests.cs` kept as regression tests of the workspace; a reload when app.json, the package cache or the config changes; the fixture and symbol strategy for the parity tests decided at the start (open question 3).
+- **Acceptance:** the regression tests pass; a fixture of two apps, one depending on the other, compiles without missing symbols, in either order of loading; a CI job compares the diagnostics with `al compile` on the fixtures.
+- **Depends on:** WP03, spikes a and f.
 
 ## WP05. Engine split
 
@@ -92,8 +92,8 @@ WP08, WP09, WP10, WP11 -> WP12 packaging and documentation (spike c)
 
 - **Goal:** one effective config per project from explicit sources, and projects named exactly, at startup or at runtime.
 - **Inputs:** D9, D10, D23, D24, D27, F4, F6, F7, F11, F14, F26, spike f.
-- **Deliverables:** the flags with `al`'s names (D27); `--config` with a versioned JSON schema and the path rules of ARCHITECTURE section 5, its fields decided at the start (open question 1); `--settingspath`; `--workspacefile`; the precedence and rules of D9; variable resolution; projects named by `--projects`, `--workspacefile` or `add_project`, with zero projects allowed for `alcops mcp` (D24); the `add_project` tool; the discovery code removed (the project scan in `WorkspaceStartupResolver`, the settings reads and the AL-Go and convention lookups in `ProjectAnalyzerResolver`); the per-call `analyzers` configuration parameter removed, and `analyzers` made the filter of `list_rules` with the guard against analyzer specs (D27); `hasCodeFix` renamed to `hasFix`; `projectPath` inferred from `filePath`; tools limited to the known projects; startup errors that name the fix; the effective config logged.
-- **Acceptance:** tests for each source and each precedence rule; a test that adds a project at runtime and uses it; the fixtures pass their config explicitly; the contract snapshots are updated.
+- **Deliverables:** the flags with `al`'s names (D27); `--config` with a versioned JSON schema and the path rules of ARCHITECTURE section 5, its fields decided at the start (open question 1); `--settingspath`; `--workspacefile`; the precedence and rules of D9; variable resolution; projects named by `--projects`, `--workspacefile` or `add_project`, with zero projects allowed for `alcops mcp` (D24); the `add_project` tool, which looks the normalized folder up first, in the tool's own list and with the path casing of the platform, so that a second add changes nothing, refuses a dependency cycle or an app ID that another folder already has before it adds the project, then runs WP04's synchronization, and handles one add at a time ([spike f](reference/spikes/f-late-added-project.md)); what it returns for a cycle and for a duplicate app ID, decided at the start; the discovery code removed (the project scan in `WorkspaceStartupResolver`, the settings reads and the AL-Go and convention lookups in `ProjectAnalyzerResolver`); the per-call `analyzers` configuration parameter removed, and `analyzers` made the filter of `list_rules` with the guard against analyzer specs (D27); `hasCodeFix` renamed to `hasFix`; `projectPath` inferred from `filePath`; tools limited to the known projects; startup errors that name the fix; the effective config logged.
+- **Acceptance:** tests for each source and each precedence rule; a test that adds a project at runtime and uses it; tests that a loaded project which depends on it then compiles against its source, that a second add of the same folder in another spelling changes nothing, and that a refused add leaves the known projects as they were; the fixtures pass their config explicitly; the contract snapshots are updated.
 - **Depends on:** WP05, spike f.
 
 ## WP07. analyze inside the tool
