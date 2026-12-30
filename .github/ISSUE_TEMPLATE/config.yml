@@ -1,7 +1,7 @@
 blank_issues_enabled: true
 contact_links:
   - name: 📋 ALCops .NET tool 1.0 board
-    url: https://github.com/orgs/ALCops/projects/__PROJECT_NUMBER__
+    url: https://github.com/orgs/ALCops/projects/2
     about: Status and order of the work packages.
   - name: 🐛 Analyzer bug (PlatformCop, LinterCop, ApplicationCop, ...)
     url: https://github.com/ALCops/Analyzers/issues/new/choose
