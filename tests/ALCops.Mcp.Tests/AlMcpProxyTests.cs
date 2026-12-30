@@ -140,14 +140,14 @@ public sealed class AlMcpFixture : IAsyncLifetime
     /// The baked path wins when present (local dev); on CI, <c>BCDEVELOPMENTTOOLSPATH</c> is set by
     /// the workflow and <see cref="BcToolsLocator.ResolveToolsDirectory"/> picks it up.
     /// </summary>
-    private static readonly string? BcToolsPath = ResolveBcToolsPath();
+    internal static readonly string? BcToolsPath = ResolveBcToolsPath();
 
     private static readonly BcToolsLocator? Locator =
         string.IsNullOrEmpty(BcToolsPath) ? null : new BcToolsLocator(BcToolsPath);
 
     public static bool IsAvailable { get; } = Locator?.HasAlMcp == true;
 
-    private static readonly bool RequireAlMcp =
+    internal static readonly bool RequireAlMcp =
         Environment.GetEnvironmentVariable("ALCOPS_TESTS_REQUIRE_ALMCP") is "1" or "true";
 
     public AlMcpProxy Proxy { get; private set; } = null!;
