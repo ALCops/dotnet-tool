@@ -10,7 +10,7 @@ Which working directory and PATH do GitHub Copilot CLI, Claude Code and Codex gi
 
 - **Register the full path.** It started in every case measured: both agents, on Windows with .NET in its default location, also with a PATH without `~/.dotnet/tools` and without `dotnet`. With .NET in another location, the tool may need `DOTNET_ROOT` to find the runtime ([documented](https://learn.microsoft.com/dotnet/core/tools/troubleshoot-usage-issues), not measured). The agent's own `mcp add` command with `"$HOME/.dotnet/tools/alcops"` stores it: the shell fills in `$HOME`, in bash and in PowerShell.
 - **The bare name works only when the agent's PATH has `~/.dotnet/tools`.** The agent passes on the PATH it was started with. On this Windows machine the folder is in the user's PATH, so programs started from the desktop should have it too. On macOS, .NET doesn't add the folder to PATH.
-- **`dnx` works, but it's no way out for a poor PATH.** It needs `dotnet` on PATH, and NuGet at every start: offline it failed, even with a pinned version that was already downloaded (how offline was imitated wasn't recorded, see [Method](#method)). It saves the installation, nothing else.
+- **`dnx` helps only when `dotnet` is on PATH and NuGet can be reached.** Then it also starts without `~/.dotnet/tools` on PATH. It asks NuGet at every start: offline it failed, even with a pinned version that was already downloaded.
 - **The working directory is the folder the session was started in**, which can be a subfolder of the project. D24 is right not to rely on it.
 
 Codex wasn't measured; its rows come from its documentation and source. Nor were Linux, macOS and agents started from the desktop: issue #41 has the steps.
@@ -29,20 +29,27 @@ With these notes:
 
 - **In a configuration file, write the path out.** In Claude Code and Copilot CLI on Windows, `~` doesn't work there and `${USERPROFILE}/.dotnet/tools/alcops` does. Not measured: Codex, `${HOME}` on Linux and macOS, and a bare `$HOME`. Claude Code documents only `${VAR}` and `${VAR:-default}`; Copilot CLI documents `$VAR` for `env` and says nothing about `command`.
 - **In a file that's shared through the repository, use the bare name `alcops`**, because a full path is personal. Whoever gets "failed" there adds `~/.dotnet/tools` to PATH and restarts the agent. The commands in the table don't help: they write the user's configuration, and a project's entry with the same name goes before it in both agents (documented). What does go before the shared entry, documented but not measured: in Claude Code, the same command with `--scope local`; in Copilot CLI, `--additional-mcp-config`, for one session.
-- **Without installing:** command `dnx`, arguments `ALCops --yes -- mcp`. It needs the .NET 10 SDK, `dotnet` on PATH and a connection. Without a version it runs the newest stable release at each start; a prerelease needs `ALCops@<version>`.
+- **Without installing:** command `dnx`, arguments `ALCops --yes -- mcp`. It needs the .NET 10 SDK, `dotnet` on PATH and a connection. Without a version it runs the newest stable release at each start; a prerelease needs `ALCops@<version>` or `--prerelease` before the `--`.
 - **With .NET in a location that isn't the default**, the tool may need `DOTNET_ROOT`. An agent that was started without it, for example from the desktop, needs it in the registration's `env`.
-- **Codex passes on few variables.** Someone who relies on `DOTNET_ROOT`, `BCDEVELOPMENTTOOLSPATH`, `ALCOPS_ANALYZERS` or `ALCOPS_ANALYZERS_CACHE` has to list it in `env_vars`.
+- **Codex passes on few variables.** Someone who relies on `DOTNET_ROOT`, `BCDEVELOPMENTTOOLSPATH`, `ALCOPS_ANALYZERS` or `ALCOPS_ANALYZERS_CACHE`, or on a proxy set through `HTTPS_PROXY` or `NO_PROXY`, has to list those variables in `env_vars`. Behind such a proxy, the tool can't download the analyzers without them. This was read from Codex's source, not measured.
 
 ## Method
 
 [`c/probe.cjs`](c/probe.cjs) is a stdio MCP server with one tool. It returns its working directory, PATH, the `DOTNET_*` variables, `CLAUDE_PROJECT_DIR`, the names of all variables, its executable and its arguments, and it logs them when it starts. It also logs the name and version of the client and its protocol version.
 
-- **The registrations:** the probe, the probe with a `cwd` field, and `ALCops.Mcp` (command `alcops-mcp`) by its bare name, by its full path, through `${USERPROFILE}`, through `~`, and through `dnx`, `cmd /c dnx` and `dotnet dnx`. `alcops` itself doesn't exist yet.
+- **The registrations:** the probe, the probe with a `cwd` field, and `ALCops.Mcp` (command `alcops-mcp`) by its bare name, by its full path, through `${USERPROFILE}`, through `~`, and through `dnx`. `alcops` itself doesn't exist yet.
+- **The `dnx` registrations** were `dnx ALCops.Mcp@0.3.0-alpha.5 --yes`, `cmd /c dnx ALCops.Mcp@0.3.0-alpha.5 --yes` and `dotnet dnx ALCops.Mcp@0.3.0-alpha.5 --yes`.
 - **Claude Code** ran with `claude -p` in a temporary project, with the registrations in its `.mcp.json`. What `claude mcp add --scope user` stored was started through `--mcp-config`, so the working directory of a user registration wasn't measured apart.
 - **Copilot CLI** ran with `copilot -p`, with the registrations once in the user's `mcp-config.json` and once in the project's `.mcp.json`. `COPILOT_HOME` pointed to a temporary folder, so no configuration of the user was changed.
 - **A poor PATH** was imitated by starting the agent without `~/.dotnet/tools` on PATH, and then also without the folder of `dotnet`.
 - **`dnx`** was also started from Node with an `initialize` request, to see its arguments, prompts and errors.
-- **Offline:** how the missing connection was imitated wasn't recorded, so the offline results can't be reproduced as they stand.
+- **Offline** was imitated with a proxy address where nothing listens: `HTTPS_PROXY` and `HTTP_PROXY` set to `http://127.0.0.1:9`, only for the commands under test. The spike ran `dotnet dnx ALCops.Mcp@0.3.0-alpha.5 --yes` and `alcops-mcp` that way. The review of this note (pull request #42, 2026-12-30) repeated it with `dotnetsay`, which downloads nothing itself, on the same SDK. From an empty folder, with `NUGET_PACKAGES` and `NUGET_HTTP_CACHE_PATH` set to empty folders:
+
+  ```sh
+  dotnet dnx dotnetsay@2.1.7 --yes --allow-roll-forward --source https://api.nuget.org/v3/index.json -- hello
+  ```
+
+  It ran once online, then with `HTTPS_PROXY`, `HTTP_PROXY` and `ALL_PROXY` set to `http://127.0.0.1:9`, first with the HTTP cache of the online run and then with an empty one.
 
 ## Versions
 
@@ -54,7 +61,7 @@ With these notes:
 | Claude Code | 2.1.358 |
 | GitHub Copilot CLI | 1.0.129 |
 | Codex | not installed; source read at `rust-v0.180.0` |
-| `ALCops.Mcp` | 0.3.0-alpha.4 installed, 0.3.0-alpha.5 with `dnx` |
+| `ALCops.Mcp` | 0.3.0-alpha.4 installed, 0.3.0-alpha.5 in the `dnx` registrations |
 
 ## Observations
 
@@ -93,11 +100,21 @@ The results were the same in Claude Code and Copilot CLI:
 ### `dnx`
 
 - **Where it is:** the SDK installs `dnx.cmd` next to `dotnet.exe`, so it's on PATH when `dotnet` is. It runs `dotnet dnx`.
-- **It's a script, not a program.** Node's `spawn` without a shell doesn't find it on Windows (`ENOENT`). Claude Code and Copilot CLI do, and Codex's source looks it up through `PATHEXT`. `dotnet dnx` works everywhere, but Microsoft calls it a hidden alias.
+- **It's a script, not a program.** Node's `spawn` without a shell doesn't find it on Windows (`ENOENT`). Claude Code and Copilot CLI do, and Codex's source looks it up through `PATHEXT`. `dotnet dnx` avoids the script lookup, because `dotnet` is a program, but Microsoft calls it a hidden alias.
 - **No prompt:** with a pipe as input it downloads and starts without asking, with or without `--yes`. SDK 10.0.405 accepts `--yes` but leaves it out of its help, and the documentation says it's new in .NET 11.
 - **It takes its own options from the tool's arguments.** `dnx ALCops.Mcp mcp --configfile x.json` fails, because `--configfile` belongs to `dnx`. After `--`, everything reaches the tool.
-- **The version:** `dnx ALCops.Mcp` ran 0.2.0, the newest stable. `--prerelease` or `@<version>` gives an alpha.
-- **Offline** (not reproducible, see [Method](#method)): "Unable to load the service index", after 13 to 18 seconds, also for `ALCops.Mcp@0.3.0-alpha.5` that was already downloaded. The installed tool started offline as usual.
+- **The version:** `dnx ALCops.Mcp`, without a version, ran 0.2.0, the newest stable. `--prerelease` or `@<version>` gives an alpha.
+- **It needs a connection at every start.** The [documentation](https://learn.microsoft.com/dotnet/core/tools/dotnet-tool-exec) says it checks the version you specify, or the latest if you specify none, against the configured feeds, and only then downloads the package if it isn't in the cache. The SDK's source has no shortcut for an exact version (`ToolExecuteCommand`, `GetNuGetVersion`; read in the review). The runs agree ([Method](#method)). The package was already downloaded in every offline run:
+
+  | Run | HTTP cache | Result |
+  |---|---|---|
+  | `dotnetsay@2.1.7`, online | Empty | Exit code 0 |
+  | `dotnetsay@2.1.7`, offline | From the online run | Exit code 1, connection refused at `127.0.0.1:9` |
+  | `dotnetsay@2.1.7`, offline | Empty | Exit code 1, "Unable to load the service index for source" |
+  | `ALCops.Mcp@0.3.0-alpha.5`, offline | The user's | Exit code 1 after 13 seconds, connection refused at `127.0.0.1:9` |
+  | `ALCops.Mcp@0.3.0-alpha.5`, offline | Empty | Exit code 1 after 18 seconds, "Unable to load the service index for source" |
+
+  The installed `alcops-mcp` started offline as usual.
 - **The first start** with a download took 3 seconds here. A slow connection can go past Codex's 10 seconds.
 
 ### PATH when the agent isn't started from a terminal
@@ -114,5 +131,5 @@ The other sources: [Claude Code, MCP](https://code.claude.com/docs/en/mcp), [Cop
 
 - **WP10:** the launch line works from any working directory. A relative path in `--projects` or `--config` would follow the folder where the session was started, so a registration has to use full paths, or `add_project`.
 - **WP10:** `dnx ALCops@<version> --yes -- mcp` belongs in the check of the first alpha, next to the installed tool. No option of `alcops` needs another name for `dnx`, as long as `--` is there.
-- **WP12:** the Quick Start uses the table and notes above, with the full path first and `dnx` as the way to try the tool. The configuration that nuget.org generates from `.mcp/server.json` has to be checked for the `--`.
+- **WP12:** the Quick Start uses the table and notes above, with the full path first and `dnx` as the way to try the tool. The configuration that nuget.org generates from `.mcp/server.json` has to be checked for the `--`. Until the first stable release, `dnx ALCops` without a version has nothing to run: WP12 checks `dnx ALCops@<version> --yes -- mcp`, and WP13 checks the line as the README shows it.
 - **WP12:** D7 names `dnx` as a way out when `~/.dotnet/tools` isn't on PATH. That holds only when `dotnet` is on PATH, so D7 has a clarification.
