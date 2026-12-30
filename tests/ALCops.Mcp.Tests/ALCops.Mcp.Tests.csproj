@@ -69,5 +69,6 @@
     <!-- Copy test fixture files to output -->
     <ItemGroup>
         <None Include="Fixtures/**/*" CopyToOutputDirectory="PreserveNewest" LinkBase="Fixtures" />
+        <None Update="Spikes/EditHost/edit-host.cjs" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
 </Project>

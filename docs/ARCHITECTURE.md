@@ -197,7 +197,7 @@ Agent --apply_fix--> alcops mcp (started by the VS Code extension)
 alcops turns the reply into the tool result
 ```
 
-- Transport: a Windows named pipe, or a Unix socket given by its full path, because .NET maps a bare name to `/tmp/CoreFxPipe_<name>`. macOS limits socket paths to 104 bytes, so the extension puts the socket in the temporary folder.
+- Transport: a Windows named pipe, or a Unix socket given by its full path, because .NET maps a bare name to `CoreFxPipe_<name>` in the temporary folder. The extension puts the socket in the temporary folder too, under a short name that is new for each session, and checks that the path is at most 103 bytes on macOS and 107 on Linux ([spike b](reference/spikes/b-edit-host-transport.md)).
 - Framing: newline-delimited JSON-RPC 2.0, as MCP over stdio. The first message is a handshake with the protocol version and the token.
 - Saving can run format-on-save and code-actions-on-save, so results report the final file on disk ([D17](adr/0017-in-vs-code-the-extension-applies-the-edits.md)).
 - When the pipe is gone, writes fail as `Unavailable`; they never fall back to disk.
@@ -230,7 +230,7 @@ Windows, Linux and macOS on x64 and arm64 are first-class ([D7](adr/0007-windows
 
 | Concern | Windows | Linux | macOS |
 |---|---|---|---|
-| Edit host transport | Named pipe | Unix socket, full path | Unix socket, full path, at most 104 bytes |
+| Edit host transport | Named pipe | Unix socket, full path, at most 107 bytes | Unix socket, full path, at most 103 bytes |
 | File names | Case-insensitive | Case-sensitive | Case-insensitive by default |
 | Tool on PATH | `%USERPROFILE%\.dotnet\tools` | `~/.dotnet/tools`, which agents started outside a terminal may not have on PATH | As Linux |
 | CI | `windows-latest` | `ubuntu-latest`, plus the DevTools version matrix | `macos-latest` |
