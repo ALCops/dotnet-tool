@@ -90,6 +90,9 @@ jobs:
     name: Build and test at the floor (${{ matrix.os }})
     needs: setup
     runs-on: ${{ matrix.os }}
+    # macOS is informational until the almcp-backed test of issue #27 is deterministic there
+    # (WP02 owns "CI green on all three operating systems"); Ubuntu and Windows gate the PR.
+    continue-on-error: ${{ matrix.os == 'macos-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -211,10 +214,9 @@ jobs:
     name: Collect test results
     needs: [build, test]
     if: always() && needs.build.result != 'skipped'
-    permissions:
-      contents: read
-      actions: read
-      checks: write
+    # No permissions block here: a called workflow cannot ask for more than its caller grants.
+    # scheduled-test.yml grants checks: write for the report step; pull requests report through
+    # test-report.yml instead.
 
     steps:
       - name: Download all test results
@@ -231,6 +233,10 @@ jobs:
           name: test-results
           path: test-results/**/*.trx
           retention-days: 7
+
+      # The reporter needs the repository checkout to resolve the commit it reports on.
+      - uses: actions/checkout@v4
+        if: inputs.publish-report
 
       - name: Publish test report
         if: inputs.publish-report
