@@ -133,7 +133,7 @@ WP08, WP09, WP10, WP11 -> WP12 packaging and documentation (spike c)
 - **Goal:** the tool replaces `@alcops/core`'s commands.
 - **Inputs:** D2, D5, D25, D27, F23, [spike e](reference/spikes/e-alcops-core-inventory.md), which is the specification of the port.
 - **Deliverables:** the four detectors (`bc-artifact`, `marketplace`, `nuget-devtools`, `compiler-path`) and `download`, ported from `@alcops/core` 0.2.0; both commands run without BC DevTools; JSON output that matches `@alcops/core` where possible, down to the bytes spike e names; its proposed differences decided one by one at the start, the wrong results of 0.2.0 and the spelling of `--detect-using` and `--detect-from` (D27) first, and the outcome recorded in its list for the migration guide; the exit codes of D25.
-- **Acceptance:** `@alcops/core`'s test cases are ported and pass; both commands work on all three operating systems on a machine without BC DevTools.
+- **Acceptance:** `@alcops/core`'s test cases are ported and pass, adjusted where a decided difference changes the behaviour; both commands work on all three operating systems on a machine without BC DevTools.
 - **Depends on:** WP10, spike e.
 
 ## WP12. Packaging and documentation
