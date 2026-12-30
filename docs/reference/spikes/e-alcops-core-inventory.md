@@ -8,7 +8,7 @@ What exactly does `@alcops/core` 0.2.0 do, for each of the four detectors behind
 
 ## Answer
 
-**The port must reproduce exactly** the commands and options, the JSON on stdout (keys, their order, `source` values and `details` texts, as UTF-8 with two-space indentation and LF), logs on stderr only, the order in which each detector looks, and the names and flat layout of the files `download` writes. The bytes don't come for free: .NET's default serializer writes `→` as `\u2192` and CRLF on Windows.
+**The port must reproduce exactly**, except where [D27](../../adr/0027-al-style-option-names-and-one-name-per-concept.md) and the proposed differences below say otherwise once WP11 decides them: the commands and what their options do, the JSON on stdout (keys, their order, `source` values and `details` texts, as UTF-8 with two-space indentation and LF), logs on stderr only, the order in which each detector looks, and the names and flat layout of the files `download` writes. How the options are spelled isn't fixed here (issue #47). The bytes don't come for free: .NET's default serializer writes `→` as `\u2192` and CRLF on Windows.
 
 **It may differ** in exit codes, `toolVersion`, log and error texts, the `User-Agent`, time-outs and proxy use. The full list is under [Differences for the migration guide](#differences-for-the-migration-guide).
 
@@ -63,11 +63,13 @@ alcops download --output <dir> (--tfm <tfm> | --detect-using <input> [--detect-f
 | Success writes one JSON document to stdout. Everything else goes to stderr, the help text included | Measured |
 | The JSON is UTF-8 without BOM, indented by two spaces, with LF on Windows too and one LF at the end. `→` is written as itself | Measured |
 | Exit code 0 on success and for `--help`, 1 for everything else. There is no third code. With an error, stdout is empty | Measured |
-| An error is one line, `Error: <message>`. The usage text follows it when the command or the subcommand is missing or unknown, or when `--output` is missing. No arguments at all prints only the usage | Measured |
+| An error is one message, `Error: <message>`, which can span lines: `compiler-path` adds a line per DLL when their frameworks differ. The usage text follows it when the command or the subcommand is missing or unknown, or when `--output` is missing. No arguments at all prints only the usage | Measured |
 | Log lines have no prefix. `[warn] ` marks a warning and `[debug] ` a line that only `--verbose` shows | Measured |
 | Only `--option value` works. `--tfm=net8.0` is ignored, and the error is then that `--tfm` is missing | Measured |
 | An option takes the next argument whatever it is: `--output --tfm net8.0` writes to a folder named `--tfm` | Measured |
-| Unknown options and extra arguments are ignored. Of a repeated option, the first counts | Code: `cli.ts` |
+| `download` ignores unknown options and extra arguments, and `detect-tfm` ignores whatever follows its input | Measured |
+| Where `detect-tfm` expects its input, an unknown option is the input: `detect-tfm marketplace --foo` fails with `Version --foo not found on VS Marketplace`, and `compiler-path --foo` looks for a folder named `--foo` | Measured |
+| Of a repeated option, the first counts | Code: `cli.ts` |
 | The package reads no environment variables of its own. The temporary folder comes from the OS | Code: `src/` |
 
 ## The network
@@ -96,6 +98,7 @@ Three detectors read a file from a large ZIP without downloading all of it. A re
 
 - **The status of the `HEAD` isn't checked.** For a URL that doesn't exist, NuGet and the artifact host answer without a length, so the user reads `Server did not return Content-Length header` and not that the version is unknown (Measured for 400, 403 and 404).
 - Any 2xx is accepted for a range request, also a 200 with the whole file. ZIP64 isn't supported (Code: `http-range.ts`).
+- The other errors of these steps are `HTTP <status> for <url>`, `Too many redirects`, `ZIP EOCD signature not found`, `Invalid local file header signature` and `Unsupported compression method: <n>` (Code: `http-range.ts`). The tables per detector don't repeat them.
 - With `HttpClient`, `ZipArchive` needs a seekable stream over range requests, or the same steps by hand.
 
 ### Reading the target framework from a DLL
@@ -130,13 +133,16 @@ Details that a port can miss:
 
 | Artifacts | `dotNetVersion` | `core` | Route |
 |---|---|---|---|
-| Sandbox 24.5 to 29.0 | Yes | Yes | 1: five small requests |
+| Sandbox 29.0 | Yes | Yes, 24.5 MB | 1: five small requests |
+| Sandbox 24.5 to 28.5 | Yes | Yes, 273 to 330 MB | 1: five small requests |
 | Sandbox 24.0 | Empty | Yes | 2: 277 MB |
 | Sandbox 19.5 and 20.5 to 23.5 | No | Yes | 2: 122 to 168 MB |
 | Sandbox 16.0 to 19.0, and 20.0 | No | No | 3: 111 MB for 16.0 |
 | On-premises 9.0 to 29.0, all 36 | No | No | 3 |
 
 So for on-premises artifacts the fast route never works.
+
+The sizes of `core` are the `Content-Length` of a `HEAD` request, for the newest build of every minor from 19.5 to 29.2 that has one. From 24.5 on, the smallest are 29.0 to 29.2 (24.5 MB), then 26.4 (273.0 MB), and the largest are 28.0 to 28.5 (329.7 MB).
 
 **Where the routes disagree** (Measured):
 
@@ -160,15 +166,17 @@ So for on-premises artifacts the fast route never works.
 
 By the other routes, `details` is `assemblyVersion=<version> from core artifact <url>` or `assemblyVersion=<version> from platform artifact <url>`. Without an assembly version, that first part is left out (Code).
 
-**Errors**, all exit code 1 (Measured, except the last):
+**Errors**, exit code 1:
 
-| Case | Message |
-|---|---|
-| No URL | `bc-artifact requires a URL argument` |
-| Fewer than six parts between slashes | `Invalid BC artifact URL format: expected at least 6 segments, got <n>. URL: <url>`, after a failed request |
-| Unknown version, or a wrong token | `Server did not return Content-Length header`, after two `[warn]` lines |
-| Host not found | `getaddrinfo ENOTFOUND <host>` |
-| DLL in neither folder of the VSIX | `Entry not found in ZIP buffer. Probed: <paths>` |
+| Case | Message | Evidence |
+|---|---|---|
+| No URL | `bc-artifact requires a URL argument` | Measured |
+| Fewer than six parts between slashes | `Invalid BC artifact URL format: expected at least 6 segments, got <n>. URL: <url>`, after a failed request | Measured |
+| Unknown version, or a wrong token | `Server did not return Content-Length header`, after two `[warn]` lines | Measured |
+| Host not found | `getaddrinfo ENOTFOUND <host>` | Measured |
+| No VSIX in the artifact | `Entry not found in ZIP buffer: ALLanguage.vsix` for `core`, `Entry not found in ZIP: ALLanguage.vsix` for `platform` | Code: `zip-local.ts`, `http-range.ts` |
+| DLL in neither folder of the VSIX | `Entry not found in ZIP buffer. Probed: <paths>` | Code: `zip-local.ts` |
+| No framework in the DLL | `Could not detect target framework from CodeAnalysis DLL` | Code: `vsix-tfm.ts` |
 
 The host in the README's examples, `bcartifacts.azureedge.net`, no longer resolves (Measured). The runs used `bcartifacts-exdbf9fwegejdqak.b02.azurefd.net`.
 
@@ -203,7 +211,7 @@ The host in the README's examples, `bcartifacts.azureedge.net`, no longer resolv
 
 0.1.2 looks in `Analyzers/` only. 0.2.0 looks in `bin/` first, so the answer for AL 5 to 12 changed when AL 18 support came. Looking in `Analyzers/` first and in `bin/` second gives the 0.1.2 answers back and still finds AL 18, for the VSIXs listed here.
 
-**Output** (Measured). This detector adds two fields, and its `source` is `vs-marketplace`, not `marketplace` as in the README. `assemblyVersion` is `null` when it isn't found (Code).
+**Output** (Measured). This detector adds two fields, and its `source` is `vs-marketplace`, not `marketplace` as in the README. When the assembly version isn't found, `assemblyVersion` is `null` and `details` is only `extensionVersion=<version>`, without the second part (Code: `detectors/marketplace.ts`).
 
 ```json
 {
@@ -220,6 +228,9 @@ The host in the README's examples, `bcartifacts.azureedge.net`, no longer resolv
 | Case | Message | Evidence |
 |---|---|---|
 | Unknown version or channel | `Version <x> not found on VS Marketplace` | Measured |
+| `current`, and no stable version in the answer | `No stable version found` | Code |
+| `prerelease`, and no version at all in the answer | `No versions found` | Code |
+| No framework in the DLL | `Could not detect target framework from CodeAnalysis DLL` | Code: `vsix-tfm.ts` |
 | DLL in neither folder | `<dll> not found in AL Language VSIX <version>. Probed: <paths>. The VSIX layout may have changed; use --detect-from nuget-devtools or pass --tfm explicitly. (<reason>)` | Code |
 | Not a 2xx | `HTTP <status> from VS Marketplace API` | Code |
 | Not JSON | `Failed to parse VS Marketplace API response` | Code |
@@ -296,7 +307,7 @@ A correct ranking changes what `alcops download --detect-using latest` installs 
 }
 ```
 
-- Several DLLs: `2 DLLs found, all v<version>, v<version>`, with one version per DLL, also when they differ (Measured). A version that isn't found shows as `vnull` (Code).
+- Several DLLs: `2 DLLs found, all v<version>, v<version>`, with one version per DLL, also when they differ (Measured). A version that isn't found shows as an empty version after the `v`: `2 DLLs found, all v, v` (Measured, with two files made for it).
 - One DLL without a version: `Microsoft.Dynamics.Nav.CodeAnalysis.dll <tfm>` (Code).
 
 **Errors**, exit code 1:
@@ -307,7 +318,7 @@ A correct ranking changes what `alcops download --detect-using latest` installs 
 | Doesn't exist | `Compiler path directory does not exist: <dir>` | Measured |
 | Is a file | `Compiler path is not a directory: <dir>` | Measured |
 | No DLL | `No Microsoft.Dynamics.Nav.CodeAnalysis.dll found in <dir> or any subdirectory` | Measured |
-| Different frameworks | `Conflicting TFMs detected across multiple compiler DLLs:`, then a line per DLL: `  <path>  (v<version> → <tfm>)` | Measured |
+| Different frameworks | `Conflicting TFMs detected across multiple compiler DLLs:`, then a line per DLL: `  <path>  (v<version> → <tfm>)`, or `  <path>  (<tfm>)` without a version | Measured |
 | No framework in the DLL | `Could not detect target framework: <path>` | Code |
 
 **Tests**: `tests/download/compiler-path.test.ts` (15), `tests/shared/binary-tfm.test.ts` (17). Their fixtures are two DLLs of 3.5 KB with the name of Microsoft's, too small to be the real ones. WP11 builds its own, because nothing from the package is copied.
@@ -338,7 +349,10 @@ Without `--detect-from` (Code: `resolve-detect-source.ts`; Measured where marked
 | Channel | `detect-tfm marketplace` | `detect-tfm nuget-devtools` | `--detect-using` | `--version` |
 |---|---|---|---|---|
 | Newest stable | `current` | `latest` | `latest`, `current`, `stable` | `latest` |
-| Newest of all | `prerelease` | `preview` | `preview`, `next`, `prerelease`, `beta` | `prerelease` |
+| Newest of all, stable or not | | `preview` | `preview`, `next`, `prerelease`, `beta` | `prerelease` |
+| Newest pre-release, and the newest stable when there is none | `prerelease` | | | |
+
+So `prerelease` has two meanings. On the Marketplace it gives a pre-release even when a newer stable version exists. For `--detect-using` and `--version`, that stable version would win (Code: `detectors/marketplace.ts`, `detectors/nuget-devtools.ts`, `resolve-detect-source.ts`, `download/nuget-api.ts`).
 
 ### Choosing and downloading the version
 
@@ -352,7 +366,9 @@ Without `--detect-from` (Code: `resolve-detect-source.ts`; Measured where marked
 ALCops 1.4.1 has `net10.0`, `net8.0` and `netstandard2.1` (Measured). Code: `download/nuget-extractor.ts`.
 
 1. The exact folder.
-2. For `net<major>.<minor>`: `net<major+5>.0` down to `net6.0`, the first that exists. Then `netstandard2.1`.
+2. For every other target that starts with `net` but not with `netstandard`:
+   1. Only when it has two parts, `net<major>.<minor>`: `net<major+5>.0` down to `net6.0`, the first that exists.
+   2. Otherwise, or when none of those exists: `netstandard2.1`.
 3. For `netstandard<x>.<y>`: the lowest folder with the same major and at least that minor.
 
 | Asked | Used (Measured) | |
@@ -360,13 +376,14 @@ ALCops 1.4.1 has `net10.0`, `net8.0` and `netstandard2.1` (Measured). Code: `dow
 | `net8.0`, `net10.0` | the same | |
 | `net9.0` | `net10.0` | Higher than asked, while `net8.0` is there |
 | `net4.8` | `net8.0` | For the .NET Framework |
-| `net4.7.2` | `netstandard2.1` | Three parts, so step 2 doesn't match it |
+| `net4.7.2` | `netstandard2.1` | Three parts, so only step 2.2 applies |
+| `netcoreapp3.1` | `netstandard2.1` | Step 2.2 too |
 | `netstandard2.0` | `netstandard2.1` | |
 | `garbage` | error | |
 
 Another folder than asked gives `[warn] Exact TFM '<asked>' not found in package, using fallback: <used>`, and no other sign than `tfm` in the output.
 
-`TargetFrameworkMoniker.FindBestLibFolder` in this repository says that it ports this function "exactly". It doesn't: it only goes down, so `net9.0` gives `net8.0`, and it finds nothing for `net4.8` (Code: `src/ALCops.Mcp/Services/TargetFrameworkMoniker.cs`).
+`TargetFrameworkMoniker.FindBestLibFolder` in this repository says that it ports this function "exactly". It doesn't. For `net<major>.0` it only goes down, so `net9.0` gives `net8.0`, and it finds nothing for `net4.8`, `net4.7.2` and `netcoreapp3.1`. For `netstandard` it does go up, as this function does: `netstandard2.0` gives `netstandard2.1` (Code: `src/ALCops.Mcp/Services/TargetFrameworkMoniker.cs`).
 
 ### Files and output
 
@@ -411,17 +428,18 @@ WP12 takes a line for each. **Decided** follows from a record. **Proposed** is f
 | 4 | Runs on Node 20 | Needs .NET 10 | Decided: D5 |
 | 5 | `nuget-devtools` gives `net8.0` for DevTools 18 | `net10.0`, as documented | Proposed |
 | 6 | AL 5 to 12 is `net4.8` | `netstandard2.0` where `Analyzers/` has it, as in 0.1.2 | Proposed |
-| 7 | A higher framework than the target can be chosen | Only the same or a lower one, as `FindBestLibFolder` does | Proposed |
+| 7 | For a `net<major>.0` target, a higher framework can be chosen | The same or a lower one, then `netstandard2.1`, as `FindBestLibFolder` does. A `netstandard` target keeps the upward match: `netstandard2.0` gets `netstandard2.1` | Proposed |
 | 8 | `net4.x` gets `net8.0` or `netstandard2.1` analyzers | An error that says there are none for it | Proposed |
 | 9 | `--detect-using <folder>` fails | Works, as documented | Proposed |
-| 10 | Different channel names per command | All names everywhere, the old ones included | Proposed |
+| 10 | Different channel names per command, and two meanings of `prerelease` | All names everywhere, the old ones included. WP11 decides whether Marketplace `prerelease` stays "newest pre-release" or becomes "newest of all" | Proposed |
 | 11 | `Server did not return Content-Length header` for an unknown version | An error that names the version or the URL | Proposed |
-| 12 | `--option=value` and unknown options are ignored | The first works, the second is an error | Proposed: what System.CommandLine 3.0.1 does by default (Measured) |
+| 12 | `--option=value` and unknown options are ignored, or taken as the input of `detect-tfm` | The first works, the second is an error | Proposed: what System.CommandLine 3.0.1 does by default (Measured) |
 | 13 | The query string of an artifact URL is in `details` and the log | Left out | Proposed |
 | 14 | No time-out, no retry, no proxy | A time-out, and the proxy of the system | Proposed: `HttpClient` uses `HTTPS_PROXY` by default (Measured) |
 | 15 | The package isn't verified | Its SHA-512 is checked, as the VS Code extension does | Proposed |
 | 16 | `User-Agent` names Node, and only on some requests | Names the tool, on all requests | Proposed |
 | 17 | Help on stderr | Help on stdout | Proposed: what System.CommandLine 3.0.1 does by default (Measured) |
+| 18 | For the sandbox artifacts of BC 24.5 and 26.5, `bc-artifact` gives the `net8.0` of the manifest | `netstandard2.0`, the framework of the compiler DLL, if the VSIX is read first. No difference if the manifest stays first | Proposed: see the routes of `bc-artifact` under [For WP11](#for-wp11) |
 
 Number 5 costs a pipeline on the `net8.0` compiler of DevTools 18 a `--tfm net8.0`. Copying 0.2.0 instead keeps that pipeline as it is, and keeps giving `net8.0` analyzers to those on the `net10.0` compiler.
 
@@ -429,9 +447,11 @@ Number 5 costs a pipeline on the `net8.0` compiler of DevTools 18 a `--tfm net8.
 
 - **Option names need a decision first.** D27 spells every option without separators, which makes `--detectusing` and `--detectfrom`. ARCHITECTURE section 4 says that the two commands keep the options of `@alcops/core` where possible, which is `--detect-using` and `--detect-from`. Keeping them costs an exception to D27 and to the test that enforces it. Renaming them breaks every existing `download` step.
 - **Exit codes**: D25 has no row for a network failure or an unknown version. Recommended: 2 when the input is wrong or doesn't exist (a folder, a version, an artifact, a DLL that isn't there), 3 when a service can't be reached or answers with an error, 4 for the rest.
-- **The bytes** (Measured with .NET 10.0.16): `JsonSerializerOptions` with `WriteIndented`, `NewLine = "\n"` and `JavaScriptEncoder.UnsafeRelaxedJsonEscaping` gives the same text. With only `WriteIndented`, `→` and `'` are escaped and Windows gets CRLF. `assemblyVersion` has to be written when it's `null`.
-- **The routes of `bc-artifact`** can disagree (BC 24.5 and 26.5). Keeping the manifest first is cheap and matches 0.2.0. The VSIX first is consistent with on-premises, and costs a download of 24 to 330 MB, the size of `core`. Test which analyzers the compiler of BC 26 loads before choosing.
-- **`FindBestLibFolder` isn't a port** of `findMatchingTfmFolder`. Difference 7 makes them one function. Otherwise `download` needs its own.
+- **The bytes** (Measured with .NET 10.0.16): `JsonSerializerOptions` with `WriteIndented`, `NewLine = "\n"` and `JavaScriptEncoder.UnsafeRelaxedJsonEscaping` gives the same text for ASCII without control characters, for `→` and for most letters, but not for everything. With only `WriteIndented`, `→` and `'` are escaped too and Windows gets CRLF. `assemblyVersion` has to be written when it's `null`.
+  - **What still differs** (Measured): that encoder escapes 7,884 code points of the basic plane, U+007F to U+00A0 among them, and every character outside it: an emoji becomes `\uD83D\uDE00`. `JSON.stringify` writes those as they are, and its escapes for control characters are in lower case. So an `--output` path with such a character changes the bytes of `outputDir` and `files`.
+  - **Proposed**: a `JavaScriptEncoder` of our own that escapes only `"`, `\` and the characters below U+0020, the way `JSON.stringify` does. A trial of it gave the same text for every Unicode code point (Measured; lone surrogates not tested). It costs a small class with `unsafe` code, because `FindFirstCharacterToEncode` takes a pointer. The alternative is to accept the difference and add it to the list above.
+- **The routes of `bc-artifact`** can disagree (BC 24.5 and 26.5). Keeping the manifest first is cheap and matches 0.2.0. The VSIX first is consistent with on-premises, and costs a download of `core`: 273 to 330 MB for BC 24.5 to 28.5, and 24.5 MB for 29.0 to 29.2 (Measured, see [what the artifacts hold](#detector-bc-artifact)). Test which analyzers the compiler of BC 26 loads before choosing.
+- **`FindBestLibFolder` isn't a port** of `findMatchingTfmFolder`. Differences 7 and 8 make them one function. Otherwise `download` needs its own.
 - **Port the nuget-devtools tests with real paths** (`tools/<tfm>/any/`), or the wrong ranking passes again.
 
 ## The VS Code extension's copy (F24)
