@@ -219,6 +219,11 @@ jobs:
     # test-report.yml instead.
 
     steps:
+      # The reporter needs the repository checkout to resolve the commit it reports on, and the
+      # checkout cleans the workspace, so it comes before the results are downloaded.
+      - uses: actions/checkout@v4
+        if: inputs.publish-report
+
       - name: Download all test results
         uses: actions/download-artifact@v4
         with:
@@ -233,10 +238,6 @@ jobs:
           name: test-results
           path: test-results/**/*.trx
           retention-days: 7
-
-      # The reporter needs the repository checkout to resolve the commit it reports on.
-      - uses: actions/checkout@v4
-        if: inputs.publish-report
 
       - name: Publish test report
         if: inputs.publish-report
