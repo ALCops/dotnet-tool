@@ -141,7 +141,7 @@ WP08, WP09, WP10, WP11 -> WP12 packaging and documentation (spike c)
 - **Goal:** the tool is installable, discoverable and documented.
 - **Inputs:** D3, D7, D18, D20, D23, D25, D27, spike c.
 - **Deliverables:** the package types `DotnetTool` and `McpServer`, with `.mcp/server.json` (`packageArguments`: `mcp`); the release workflow completed for beta and stable (release branches and tags, NuGet trusted publishing, changelog from PR titles); a README Quick Start for GitHub Copilot CLI, Claude Code and Codex, each with Microsoft's server next to ALCops, with the registrations of [spike c](reference/spikes/c-agent-launch-environment.md): the full tool path through the agent's `mcp add` command, the bare name only in shared files, and `dnx ALCops --yes -- mcp` to try the tool without installing it; the pipeline steps for Azure DevOps and GitHub Actions that install .NET 10 and run `alcops download`; `docs/migration.md` for `ALCops.Mcp` and `@alcops/core` users; `docs/host-integration.md`; `docs/compatibility.md` with the policy of D23; AGENTS.md for the new structure.
-- **Acceptance:** a test package on NuGet's integration environment shows the MCP server tab; each Quick Start is verified in its agent; the PATH notes are verified on all three operating systems, including what spike c couldn't measure (issue #41).
+- **Acceptance:** a test package on NuGet's integration environment shows the MCP server tab; each Quick Start is verified in its agent, the `dnx` line as `dnx ALCops@<version> --yes -- mcp` because there is no stable version yet; the PATH notes are verified on all three operating systems, including what spike c couldn't measure (issue #41).
 - **Depends on:** WP08, WP09, WP10, WP11, spike c.
 
 ## WP13. Release 1.0.0
@@ -149,7 +149,7 @@ WP08, WP09, WP10, WP11 -> WP12 packaging and documentation (spike c)
 - **Goal:** `ALCops` 1.0.0 is out, and the old packages point to it.
 - **Inputs:** D3, D4, D5, D20, D23.
 - **Deliverables:** `ALCops` 1.0.0 on NuGet; `ALCops.Mcp` deprecated with `ALCops` as the alternative; the `ALCops.` prefix reservation requested; `@alcops/core` deprecated on npm with a pointer to `alcops`; `mcp-server` archived; alcops.dev updated.
-- **Acceptance:** installing from nuget.org and every Quick Start work; the deprecation notices show on NuGet and npm.
+- **Acceptance:** installing from nuget.org and every Quick Start work, including `dnx ALCops --yes -- mcp` without a version, which starts 1.0.0; the deprecation notices show on NuGet and npm.
 - **Depends on:** WP12; the azure-devops-extension work below.
 
 ## Related work in other repositories
