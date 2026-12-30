@@ -10,27 +10,41 @@ namespace ALCops.Mcp.Tests.Spikes;
 
 /// <summary>
 /// One reported diagnostic, reduced to what the compiler's text output and the tool's own compilation
-/// both give. <see cref="Line"/> and <see cref="Column"/> are 1-based; 0 when there is no location.
+/// both give. <see cref="File"/> is relative to the project folder, with forward slashes.
+/// <see cref="Line"/> and <see cref="Column"/> are 1-based; 0 when there is no location.
 /// </summary>
 internal sealed record ReportedDiagnostic(string File, int Line, int Column, string Id)
 {
     public override string ToString() => $"{File}({Line},{Column}): {Id}";
 
     /// <summary>The errors and warnings of an in-process compilation, in the shape of the compiler's output.</summary>
-    public static IReadOnlySet<ReportedDiagnostic> From(IEnumerable<Diagnostic> diagnostics) =>
-        diagnostics
+    public static IReadOnlyList<ReportedDiagnostic> From(string projectPath, IEnumerable<Diagnostic> diagnostics) =>
+        Sorted(diagnostics
             .Where(d => d.Severity >= DiagnosticSeverity.Warning && !d.IsSuppressed)
-            .Select(From)
-            .ToHashSet();
+            .Select(d => From(projectPath, d)));
 
-    private static ReportedDiagnostic From(Diagnostic diagnostic)
+    /// <summary>A fixed order that keeps duplicates: a diagnostic reported twice is not the same as one reported once.</summary>
+    public static IReadOnlyList<ReportedDiagnostic> Sorted(IEnumerable<ReportedDiagnostic> diagnostics) =>
+    [
+        .. diagnostics
+            .OrderBy(d => d.File, StringComparer.Ordinal)
+            .ThenBy(d => d.Line)
+            .ThenBy(d => d.Column)
+            .ThenBy(d => d.Id, StringComparer.Ordinal),
+    ];
+
+    /// <summary><paramref name="path"/> relative to the project folder, the same on Windows and Unix.</summary>
+    public static string RelativeFile(string projectPath, string path) =>
+        Path.GetRelativePath(projectPath, Path.GetFullPath(path, projectPath)).Replace('\\', '/');
+
+    private static ReportedDiagnostic From(string projectPath, Diagnostic diagnostic)
     {
         if (!diagnostic.Location.IsInSource)
             return new ReportedDiagnostic("", 0, 0, diagnostic.Id);
 
         var span = diagnostic.Location.GetLineSpan();
         return new ReportedDiagnostic(
-            Path.GetFileName(span.Path),
+            RelativeFile(projectPath, span.Path),
             span.StartLinePosition.Line + 1,
             span.StartLinePosition.Character + 1,
             diagnostic.Id);
@@ -49,7 +63,7 @@ internal static partial class AlCompiler
     public static bool IsAvailable { get; } = File.Exists(AlcPath);
 
     /// <summary>Compiles <paramref name="projectPath"/> into <paramref name="packagePath"/> and returns every diagnostic with an ID.</summary>
-    public static async Task<IReadOnlySet<ReportedDiagnostic>> CompileAsync(
+    public static async Task<IReadOnlyList<ReportedDiagnostic>> CompileAsync(
         string projectPath, string packagePath, IEnumerable<string>? analyzers = null, CancellationToken ct = default)
     {
         var startInfo = new ProcessStartInfo(DotnetHost.Resolve())
@@ -85,21 +99,26 @@ internal static partial class AlCompiler
             throw;
         }
 
-        var output = await stdout + await stderr;
-        var diagnostics = output.Split('\n')
-            .Select(line => DiagnosticLine().Match(line.Trim()))
-            .Where(match => match.Success)
-            .Select(ToDiagnostic)
-            .ToHashSet();
-
-        // A usage error or a crash prints no diagnostic; without this it would read as "clean".
-        Assert.True(process.ExitCode == 0 || diagnostics.Count > 0,
-            $"alc failed with exit code {process.ExitCode} and no diagnostics:\n{output}");
-        return diagnostics;
+        return ParseOutput(projectPath, process.ExitCode, await stdout + await stderr);
     }
 
-    private static ReportedDiagnostic ToDiagnostic(Match match) => new(
-        Path.GetFileName(match.Groups["path"].Value),
+    /// <summary>The diagnostics in what <c>alc</c> printed. Fails when the run failed without reporting an error.</summary>
+    internal static IReadOnlyList<ReportedDiagnostic> ParseOutput(string projectPath, int exitCode, string output)
+    {
+        var lines = output.Split('\n')
+            .Select(line => DiagnosticLine().Match(line.Trim()))
+            .Where(match => match.Success)
+            .ToList();
+
+        // A crash reports no error, but warnings can come before it; without this the run would read as
+        // clean, or as a compilation with only those warnings.
+        Assert.True(exitCode == 0 || lines.Any(match => match.Groups["severity"].Value == "error"),
+            $"alc failed with exit code {exitCode} and reported no error:\n{output}");
+        return ReportedDiagnostic.Sorted(lines.Select(match => ToDiagnostic(projectPath, match)));
+    }
+
+    private static ReportedDiagnostic ToDiagnostic(string projectPath, Match match) => new(
+        match.Groups["path"] is { Success: true } path ? ReportedDiagnostic.RelativeFile(projectPath, path.Value) : "",
         ToInt(match.Groups["line"]),
         ToInt(match.Groups["column"]),
         match.Groups["id"].Value);
@@ -107,7 +126,7 @@ internal static partial class AlCompiler
     private static int ToInt(Group group) =>
         group.Success ? int.Parse(group.Value, CultureInfo.InvariantCulture) : 0;
 
-    [GeneratedRegex(@"^(?:(?<path>.+?)\((?<line>\d+),(?<column>\d+)\): )?(?:error|warning) (?<id>[A-Z]+\d+): ")]
+    [GeneratedRegex(@"^(?:(?<path>.+?)\((?<line>\d+),(?<column>\d+)\): )?(?<severity>error|warning) (?<id>[A-Z]+\d+): ")]
     private static partial Regex DiagnosticLine();
 }
 

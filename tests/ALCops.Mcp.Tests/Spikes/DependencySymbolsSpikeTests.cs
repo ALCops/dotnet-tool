@@ -108,9 +108,9 @@ public sealed class DependencySymbolsSpikeTests : IDisposable
         var compiler = await CompileAsync(project);
 
         Assert.Equal(
-            new HashSet<ReportedDiagnostic> { ObsoleteCall, ImplicitWith },
+            [ImplicitWith, ObsoleteCall],
             compiler);
-        AssertGap(compiler, await ToolDiagnosticsAsync(project), parity: "nothing changes here.");
+        AssertAgrees(compiler, await ToolDiagnosticsAsync(project), "without options in app.json");
     }
 
     [AlCompilerFact]
@@ -181,8 +181,8 @@ public sealed class DependencySymbolsSpikeTests : IDisposable
                     .WithManifestOptions(manifest, includeRuntimeVersion: true));
             Assert.True(session.Workspace.TryApplyChanges(withOptions));
 
-            AssertGap(await CompileAsync(project), await ToolDiagnosticsAsync(project),
-                parity: $"nothing changes here ({property}).");
+            AssertAgrees(await CompileAsync(project), await ToolDiagnosticsAsync(project),
+                $"with the manifest options applied for '{property}'");
         }
     }
 
@@ -209,24 +209,52 @@ public sealed class DependencySymbolsSpikeTests : IDisposable
 
     /// <summary>
     /// Fails unless the tool and the compiler differ in exactly the given diagnostics. The message
-    /// states the outcome WP04 has to produce; the assertion then becomes the call without a gap.
+    /// states the outcome WP04 has to produce; the assertion then becomes <see cref="AssertAgrees"/>.
     /// </summary>
-    private static void AssertGap(
-        IReadOnlySet<ReportedDiagnostic> compiler,
-        IReadOnlySet<ReportedDiagnostic> tool,
+    internal static void AssertGap(
+        IReadOnlyList<ReportedDiagnostic> compiler,
+        IReadOnlyList<ReportedDiagnostic> tool,
         ReportedDiagnostic[]? onlyInCompiler = null,
         ReportedDiagnostic[]? onlyInTool = null,
         string parity = "")
     {
-        var missed = compiler.Except(tool).ToHashSet();
-        var extra = tool.Except(compiler).ToHashSet();
+        var missed = Without(compiler, tool);
+        var extra = Without(tool, compiler);
 
-        Assert.True(missed.SetEquals(onlyInCompiler ?? []) && extra.SetEquals(onlyInTool ?? []),
+        Assert.True(
+            missed.SequenceEqual(ReportedDiagnostic.Sorted(onlyInCompiler ?? []))
+                && extra.SequenceEqual(ReportedDiagnostic.Sorted(onlyInTool ?? [])),
             $"WP04 parity: {parity} When both lists below are empty, that is reached and this test's expected " +
-            "gap goes away.\n" +
-            $"Only al compile reports: [{string.Join("; ", missed)}]\n" +
-            $"Only the tool reports:   [{string.Join("; ", extra)}]");
+            $"gap goes away.\n{Describe(missed, extra)}");
     }
+
+    /// <summary>Fails when the tool and the compiler differ at all: the baseline of the tests that expect a gap.</summary>
+    internal static void AssertAgrees(
+        IReadOnlyList<ReportedDiagnostic> compiler, IReadOnlyList<ReportedDiagnostic> tool, string condition)
+    {
+        var missed = Without(compiler, tool);
+        var extra = Without(tool, compiler);
+
+        Assert.True(missed.Count == 0 && extra.Count == 0,
+            $"The tool and al compile differ {condition}.\n{Describe(missed, extra)}");
+    }
+
+    /// <summary>
+    /// <paramref name="left"/> less one occurrence for each in <paramref name="right"/>. Not
+    /// <see cref="Enumerable.Except{T}(IEnumerable{T}, IEnumerable{T})"/>, which ignores counts.
+    /// </summary>
+    private static List<ReportedDiagnostic> Without(
+        IReadOnlyList<ReportedDiagnostic> left, IReadOnlyList<ReportedDiagnostic> right)
+    {
+        var rest = left.ToList();
+        foreach (var diagnostic in right)
+            rest.Remove(diagnostic);
+        return rest;
+    }
+
+    private static string Describe(List<ReportedDiagnostic> onlyInCompiler, List<ReportedDiagnostic> onlyInTool) =>
+        $"Only al compile reports: [{string.Join("; ", onlyInCompiler)}]\n" +
+        $"Only the tool reports:   [{string.Join("; ", onlyInTool)}]";
 
     private async Task AssertOptionGapAsync(
         string property,
@@ -245,7 +273,7 @@ public sealed class DependencySymbolsSpikeTests : IDisposable
         var reported = await CompileAsync(project, UseValidateAnalyzer);
         var onDependency = new ReportedDiagnostic("ConsumerMgt.al", 8, 25, UseValidate);
         var onOwnTable = new ReportedDiagnostic("ConsumerMgt.al", 15, 23, UseValidate);
-        Assert.Equal(new HashSet<ReportedDiagnostic> { onDependency, onOwnTable }, reported);
+        Assert.Equal([onDependency, onOwnTable], reported);
         return (onDependency, onOwnTable);
     }
 
@@ -303,13 +331,13 @@ public sealed class DependencySymbolsSpikeTests : IDisposable
         return destination;
     }
 
-    private Task<IReadOnlySet<ReportedDiagnostic>> CompileAsync(string project, IEnumerable<string>? analyzers = null) =>
+    private Task<IReadOnlyList<ReportedDiagnostic>> CompileAsync(string project, IEnumerable<string>? analyzers = null) =>
         AlCompiler.CompileAsync(project, Path.Combine(_root, "out.app"), analyzers, _cts.Token);
 
-    private async Task<IReadOnlySet<ReportedDiagnostic>> ToolDiagnosticsAsync(string project)
+    private async Task<IReadOnlyList<ReportedDiagnostic>> ToolDiagnosticsAsync(string project)
     {
         var session = await _sessions.GetOrLoadProjectAsync(project, _cts.Token);
         var compilation = await session.GetCompilationAsync(_cts.Token);
-        return ReportedDiagnostic.From(compilation.GetDiagnostics(_cts.Token));
+        return ReportedDiagnostic.From(project, compilation.GetDiagnostics(_cts.Token));
     }
 }
