@@ -43,7 +43,7 @@ The two Windows systems gave the same results.
 
 ### Request and reply
 
-A request gets its reply on all three systems. A message of a million characters with accents arrives complete in both directions, and the next message on the connection still works. The token arrives in the handshake on all three, and only the child that was started with it has it.
+A request gets its reply on all three systems. A message of a million characters with accents arrives complete in both directions, as raw UTF-8 and not as `\u00E9` escapes, and the next message on the connection still works. The server has to decode the stream and not each chunk (`setEncoding('utf8')` in Node), because a chunk can end inside a character. The token arrives in the handshake on all three, and only the child that was started with it has it.
 
 ### A bare name and a full path
 
@@ -81,10 +81,11 @@ The temporary folder of the macOS runner is 49 bytes long, so 54 remain for the 
 |---|---|
 | Server killed, or ended with `process.exit` | The file stays |
 | Server ended with `server.close()` | Node removes the file |
-| .NET connects to the file that stayed | `SocketException` (`ConnectionRefused`): "Connection refused" |
+| `Socket` connects to the file that stayed | `SocketException` (`ConnectionRefused`): "Connection refused" |
+| `NamedPipeClientStream` connects to the file that stayed | `TimeoutException`, when its time-out ends (500 ms in the test) |
 | A new server listens on it | `EADDRINUSE`, until someone deletes the file |
 
-On all three systems, `EADDRINUSE` is also what a second server gets while the first one runs. Only a connect tells the two apart. On Windows, a new server can listen on the pipe of a killed one.
+On all three systems, `EADDRINUSE` is also what a second server gets while the first one runs. Only a connect tells the two apart, and `NamedPipeClientStream` needs its whole time-out for it: it keeps trying when the connection is refused, as it does when there is no file. On Windows, a new server can listen on the pipe of a killed one.
 
 ### A server that is gone
 
@@ -114,8 +115,8 @@ The messages:
 - **The extension checks the length before it listens**: at most 103 bytes of UTF-8 on macOS and 107 on Linux. `listen` succeeding proves nothing. When `os.tmpdir()` is too long, `/tmp` is the way out.
 - **The extension calls `server.close()` when it's deactivated**, which removes the file. After a crash the file stays in the temporary folder and does no harm.
 - **The tool removes the `\\.\pipe\` prefix on Windows** before it connects, or the protocol says that the bare name is passed. The specification has to choose one.
-- **One client class is enough**: `NamedPipeClientStream` takes a full path on Linux and macOS.
-- **The tool sets a time-out on the connect.** An endpoint without a server otherwise makes the call wait forever.
+- **One client class is enough**: `NamedPipeClientStream` takes a full path on Linux and macOS. The consequence is that a time-out is the only signal for the socket file of a crashed host, the same as for a missing one. `Socket` would say `ConnectionRefused`, but both cases mean `Unavailable`, so the tool doesn't need the difference.
+- **The tool sets a time-out on the connect.** An endpoint without a server, or with the socket file of a crashed one, otherwise makes the call wait forever.
 - **`Unavailable` covers** 0 bytes read before the reply is complete, `IOException`, `SocketException`, and `TimeoutException` on the connect. A path that is too long (`ArgumentOutOfRangeException`) is a mistake in the launch line, not a host that is gone.
 - **`Unavailable` after the request was sent doesn't mean that nothing was written.** The host can apply the edits and disappear before it replies. The message has to say so, and the tool must not send the request again by itself.
 
