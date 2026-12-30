@@ -10,6 +10,19 @@
 - Decisions are records under `docs/adr/`. A new design question is an issue labeled `decision`, closed by the PR that adds the record. Open questions are decided when the work package that owns them starts, one at a time, each with what the alternative costs.
 - Nothing is scanned from disk at runtime, and nothing proprietary from the BC DevTools enters the package (D9, D22, D24).
 
+## Source references (sibling checkouts, read-only)
+
+These folders sit next to this repository on the maintainer's machine. Nothing clones them; a missing folder is skipped.
+
+- `../nav-sdk-source/`: decompiled Microsoft BC DevTools (compiler, Workspaces, the Microsoft cops, almcp, altool). Origin https://github.com/ALCops/nav-sdk-source, private. Read it to understand the APIs this tool calls; never copy code from it into this repository.
+- `../Analyzers/`: the ALCops analyzers and code fixes (`ALCops.Analyzers`) and the test patterns we follow. Origin https://github.com/ALCops/Analyzers. Fallback: the NuGet package.
+- `../RoslynTestKit/`: the test kit the Analyzers tests use. Origin https://github.com/ALCops/RoslynTestKit.
+- `../../Microsoft/MSDyn365BC.Sandbox.Code.History/`: Business Central's AL source by version, for real AL constructs when writing fixtures. Origin https://github.com/StefanMaron/MSDyn365BC.Sandbox.Code.History. Write fixtures yourself; never copy a file.
+
+## The work-package loop
+
+`/wp-loop` (`.claude/skills/wp-loop/SKILL.md`) runs one iteration over the board: pick the next unblocked item, implement it on a branch with the `wp-implementer` agent (Opus), review it with the `wp-reviewer` agent (Sonnet, `/code-review high`, at most three rounds), wait for `CI result`, merge, and file every doubt as a `needs-review` issue instead of asking. `/loop /wp-loop` repeats it until the board is exhausted. Run it in a session whose permission mode allows the commands in `.claude/settings.json` (`auto` or `acceptEdits`); the deny rules keep it off `main` and away from publishing.
+
 
 ## Build
 

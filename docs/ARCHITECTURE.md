@@ -281,9 +281,11 @@ The user-facing guide is `docs/migration.md` (WP12, [D20](adr/0020-breaking-chan
 
 Settled on 2026-12-30: option spelling (D27), exit codes and the text format (D25), and one name for the analyzer filter (D27). Each remaining question becomes an issue labeled `decision` once the repository exists, and is decided when the work package that owns it starts.
 
-1. The fields of the `--config` schema; the principle is settled in section 5. Owner: WP06.
-2. The version policy of the edit host protocol: how a host and the tool negotiate, and what a version bump means. Owner: WP09.
-3. The fixtures and symbols for the build-parity tests in CI: a checked-in package cache, symbols downloaded from Microsoft's feeds, or both. Owner: WP04.
-4. The performance budget for `analyze`, and whether the result cache of habit-hooks' R11 is needed. Owner: WP07.
+1. The fields of the `--config` schema; the principle is settled in section 5. Owner: WP06. Recommended: the outline of section 5 as version 1, with a top-level `version` and `$schema`, the project keys and the five settings only; anything else waits for a consumer.
+2. The version policy of the edit host protocol: how a host and the tool negotiate, and what a version bump means. Owner: WP09. Recommended: one integer `protocolVersion` in the handshake; the tool implements exactly one version and the extension declares the range it accepts; a bump is a breaking change of the host contract, so a major release.
+3. The fixtures and symbols for the build-parity tests in CI: a checked-in package cache, symbols downloaded from Microsoft's feeds, or both. Owner: WP04. Recommended: fixtures declare their dependencies in app.json and CI downloads the symbols from Microsoft's public NuGet feeds into a cached package folder at test time; no `.app` file is committed.
+4. The performance budget for `analyze`, and whether the result cache of habit-hooks' R11 is needed. Owner: WP07. Recommended: 60 seconds for a cold `analyze` of a typical per-tenant extension and 5 minutes for the Base Application on a GitHub runner; the cache is added only when a measurement exceeds that.
+
+When the work-package loop reaches an owner package, it takes the recommended option, writes the record as "Proposed, taken by the loop, needs review", and files a `needs-review` issue with the alternatives and their costs; a human reviews it later.
 5. The minimum VS Code version of the extension: 1.101 (the finalized MCP provider API) or 1.100 with a runtime check (vscode-extension).
 6. Whether the TypeScript detection and download code of the VS Code and Azure DevOps extensions is consolidated (F24).
