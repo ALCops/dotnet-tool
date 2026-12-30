@@ -20,7 +20,7 @@ D12 stands: the compiler's own manifest helpers close every gap found here.
 
 The tests are in `tests/ALCops.Mcp.Tests/Spikes/DependencySymbolsSpikeTests.cs` (`dotnet test --filter "Spike=a"`). Each one loads a fixture through `ProjectSessionManager.GetOrLoadProjectAsync` and compiles the same folder with the real compiler.
 
-- **The comparison tests** compare all errors and warnings of the two: file (relative to the project), line, column and ID, and how often each is reported.
+- **The comparison tests** compare all errors and warnings of the two: file (relative to the project), line, column, severity and ID, and how often each is reported.
 - **The `get_fixes` tests** check its answer at the position where `alc` reports the rule. The one that declares the references of app.json also checks that the tool then reports no errors or warnings.
 
 The set-up:
@@ -54,10 +54,11 @@ Run on Windows 11 with .NET 10 and `ALCops.Analyzers` 1.3.1. CI runs the tests o
 | `features`: `NoImplicitWith` | AL0118 (error) | AL0604 (warning) |
 | `target`: `OnPrem` with an implicit `with` | nothing reported | AL0604 (warning) |
 
-Two tests isolate the cause by changing only the loaded project, not the fixture:
+Three tests isolate the cause by changing only the loaded project, not the fixture:
 
 - With `ProjectManifest.GetAllReferences()` set as the project's symbol references, the errors are gone and `get_fixes` returns the fix.
 - With `CompilationOptions.WithManifestOptions` and `WithMergedWarningSuppressions`, and `ParseOptions.WithManifestOptions(manifest, includeRuntimeVersion: true)`, all five option cases match `al compile`. These are the calls inside `FileBasedWorkspace`'s helpers (F21).
+- With the same calls, `get_fixes` for PC0037 in `suppressWarnings` answers `NotFound` / `NoDiagnosticAtPosition`, where it returned the fix before.
 
 ## For WP04
 
