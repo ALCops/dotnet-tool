@@ -214,7 +214,7 @@ public sealed class LateAddedProjectSpikeTests : IDisposable
 
         var exception = Assert.Throws<InvalidOperationException>(() => _workspace.SynchronizeReferences());
 
-        _output.WriteLine(exception.Message);
+        AssertMessage("already transitively references the target project", exception.Message);
         Assert.Same(solution, _workspace.CurrentSolution);
         Assert.Equal([consumer, dependency], _workspace.CurrentSolution.ProjectIds);
     }
@@ -234,7 +234,7 @@ public sealed class LateAddedProjectSpikeTests : IDisposable
 
         var exception = Assert.Throws<ArgumentException>(() => _workspace.TryApplyChanges(cyclic));
 
-        _output.WriteLine(exception.Message);
+        AssertMessage("will cause a circular reference", exception.Message);
         Assert.Single(_workspace.CurrentSolution.Projects.SelectMany(project => project.ProjectReferences));
     }
 
@@ -290,7 +290,17 @@ public sealed class LateAddedProjectSpikeTests : IDisposable
             new("ConsumerTableExt.al", 1, 51, "error", "AL0275"),
         ];
         ReportedDiagnostic[] internalError = [new("", 0, 0, "error", "AL0999")];
-        Assert.Equal(DevTools.FileMajorPart >= 30 ? internalError : ambiguous, await DiagnosticsAsync(consumer));
+        var fails = DevTools.FileMajorPart >= 30;
+        Assert.Equal(fails ? internalError : ambiguous, await DiagnosticsAsync(consumer));
+
+        // AL0999 is any internal error, so the message has to say that it's the one of the duplicate app id.
+        if (fails)
+        {
+            var diagnostics = (await CompileAsync(consumer)).GetDiagnostics(_cts.Token);
+            AssertMessage(
+                "An item with the same key has already been added",
+                diagnostics.Single(diagnostic => diagnostic.Id == "AL0999").GetMessage());
+        }
     }
 
     /// <summary>The workspace only refuses a <see cref="ProjectId"/> it has, and every add creates a new one.</summary>
@@ -305,8 +315,8 @@ public sealed class LateAddedProjectSpikeTests : IDisposable
     }
 
     /// <summary>
-    /// <see cref="Solution.FindProject"/> is the lookup a guard can use, but it compares the text of the
-    /// paths. It ignores case on every platform, also where another casing is another folder.
+    /// Why the guard has its own lookup: <see cref="Solution.FindProject"/> compares the text of the paths,
+    /// and it ignores case on every platform, also where another casing is another folder.
     /// </summary>
     [Fact]
     public void FindProject_FindsTheFolderOnlyByItsNormalizedPath()
@@ -352,6 +362,15 @@ public sealed class LateAddedProjectSpikeTests : IDisposable
 
     /// <summary>The call of <c>GetDescription</c>, once the dependency no longer has it.</summary>
     private static readonly ReportedDiagnostic MissingProcedure = new("ConsumerMgt.al", 8, 54, "error", "AL0132");
+
+    /// <summary>Looks for the phrase only, and names the DevTools version and the whole text when it isn't there.</summary>
+    private void AssertMessage(string phrase, string message)
+    {
+        _output.WriteLine(message);
+        Assert.True(
+            message.Contains(phrase, StringComparison.Ordinal),
+            $"DevTools {DevTools.FileVersion} doesn't say \"{phrase}\" but \"{message}\".");
+    }
 
     private void AssertReferences(ProjectId id, ProjectId[] projects, string[] symbols)
     {
@@ -447,11 +466,19 @@ public sealed class LateAddedProjectSpikeTests : IDisposable
             return info.Id;
         }
 
-        /// <summary>The guard that the workspace doesn't have.</summary>
+        /// <summary>
+        /// The guard that the workspace doesn't have. It isn't <see cref="Solution.FindProject"/>, which takes
+        /// two folders that differ only in case for one, also on Linux.
+        /// </summary>
         public ProjectId AddOnce(string folder)
         {
             var normalized = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
-            return CurrentSolution.FindProject(normalized)?.Id ?? Add(normalized);
+            var casing = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+                ? StringComparison.OrdinalIgnoreCase
+                : StringComparison.Ordinal;
+            var known = CurrentSolution.Projects.FirstOrDefault(project =>
+                string.Equals(Path.GetDirectoryName(project.FilePath), normalized, casing));
+            return known?.Id ?? Add(normalized);
         }
 
         /// <summary>
