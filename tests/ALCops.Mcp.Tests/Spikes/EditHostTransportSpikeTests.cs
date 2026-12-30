@@ -229,7 +229,7 @@ public sealed class EditHostTransportSpikeTests : IDisposable
         Assert.IsType<ArgumentOutOfRangeException>(exception);
     }
 
-    /// <summary>Beyond the size of <c>sun_path</c>, Node fails on Linux and still listens on macOS.</summary>
+    /// <summary>Beyond the size of <c>sun_path</c>, Node fails on Linux and still listens on macOS, up to 253 bytes.</summary>
     [UnixNodeFact]
     public async Task NodeOnAPathLongerThanSunPath()
     {
@@ -244,10 +244,8 @@ public sealed class EditHostTransportSpikeTests : IDisposable
             Log($"Node with {length} bytes", $"{outcomes[^1].Outcome}, socket files of {string.Join(", ", files)} bytes");
         }
 
-        if (OperatingSystem.IsLinux())
-            Assert.All(outcomes, outcome => Assert.Equal("EINVAL", outcome.Outcome));
-        else
-            Assert.Equal("listening", outcomes[0].Outcome);
+        var longestInNode = OperatingSystem.IsMacOS() ? 253 : SunPathSize;
+        Assert.All(outcomes, outcome => Assert.Equal(outcome.Length <= longestInNode ? "listening" : "EINVAL", outcome.Outcome));
     }
 
     // --- 4. The socket file of a server that is gone ----------------------------------------------

@@ -10,7 +10,7 @@ Does a .NET client talk to a Node server over a Windows named pipe and a Unix so
 
 Yes, on all three, with the standard library on both sides.
 
-- **The path limit is 103 bytes on macOS and 107 on Linux**, one less than `sun_path`. .NET refuses a longer path before it connects. Node accepts longer paths than .NET does, so the server can listen where no .NET client can connect: the extension has to check the length itself.
+- **The path limit is 103 bytes on macOS and 107 on Linux**, one less than `sun_path`. .NET refuses a longer path before it connects. Node accepts longer paths than .NET does, on macOS up to 253 bytes, so the server can listen where no .NET client can connect: the extension has to check the length itself.
 - **A bare name isn't always in `/tmp`.** On Linux and macOS, .NET puts it in the temporary folder, which is `TMPDIR` when that's set, as on macOS. Node takes a bare name as a file in its working directory. A full path means the same to both.
 - **A crashed server leaves its socket file**, which blocks the next server on the same path. On Windows the pipe ends with its server.
 - **A host that is gone doesn't always give an exception.** A client that waits for a reply usually reads 0 bytes. All forms are listed below, and they all mean `Unavailable`.
@@ -60,7 +60,7 @@ A request gets its reply on all three systems. A message of a million characters
 |---|---|---|
 | `sun_path` | 108 bytes | 104 bytes |
 | Longest path in .NET | 107 bytes | 103 bytes |
-| Longest path in Node | 108 bytes, then `EINVAL` when it listens | Longer than `sun_path`: it listens at 104 and at 105 bytes. Its limit is not measured yet |
+| Longest path in Node | 108 bytes, then `EINVAL` when it listens | 253 bytes, then `EINVAL` when it listens |
 
 One byte more in .NET gives this, from `UnixDomainSocketEndPoint` and from `NamedPipeClientStream.ConnectAsync`:
 
@@ -70,6 +70,8 @@ on this platform.  The length must be between 1 and 104 characters, inclusive. (
 ```
 
 On Linux it says 108. The message is wrong twice: the limit is one less than it says, and it counts UTF-8 bytes, not characters.
+
+So on macOS, Node listens on a path of 104 to 253 bytes, the socket file is there under its full name, and .NET can't connect to it.
 
 The temporary folder of the macOS runner is 49 bytes long, so 54 remain for the file name.
 
@@ -89,7 +91,7 @@ On all three systems, `EADDRINUSE` is also what a second server gets while the f
 | Moment | Windows | Linux | macOS |
 |---|---|---|---|
 | Killed while the client waits for the reply | 0 bytes read | 0 bytes read | 0 bytes read |
-| Killed with a request it hadn't read | 0 bytes read | `IOException` | Not measured yet |
+| Killed with a request it hadn't read | 0 bytes read | `IOException` | 0 bytes read |
 | The next write | `IOException` | `IOException` | `IOException` |
 | Connect with `Socket`, no socket file | | `SocketException` (`AddressNotAvailable`) | As Linux |
 | Connect with `NamedPipeClientStream`, no server | `TimeoutException` | `TimeoutException` | `TimeoutException` |
