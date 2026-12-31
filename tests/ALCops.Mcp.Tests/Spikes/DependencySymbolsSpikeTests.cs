@@ -201,7 +201,7 @@ public sealed class DependencySymbolsSpikeTests : IDisposable
         ToolResultAssert.Error(result, "NotFound", "NoDiagnosticAtPosition");
     }
 
-    private static readonly IReadOnlyDictionary<string, string> OptionsUnderTest = new Dictionary<string, string>
+    private static readonly Dictionary<string, string> OptionsUnderTest = new()
     {
         ["preprocessorSymbols"] = """["SPIKE_SYMBOL"]""",
         ["suppressWarnings"] = """["AL0432"]""",

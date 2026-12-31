@@ -25,7 +25,7 @@ public sealed class AlMcpProxyTests(AlMcpFixture fixture) : IDisposable
 
     public void Dispose() => Cts.Dispose();
 
-    private static IDictionary<string, JsonElement> Args(object value) =>
+    private static Dictionary<string, JsonElement> Args(object value) =>
         JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(JsonSerializer.Serialize(value))!;
 
     [AlMcpFact]
@@ -138,7 +138,7 @@ public sealed class AlMcpFixture : IAsyncLifetime
     /// The restored DevTools folder. Unlike <see cref="TestAnalyzers.ToolsLocator"/> (which points
     /// at the test output, holding only the three Private=true DLLs) this is where almcp itself is.
     /// The baked path wins when present (local dev); on CI, <c>BCDEVELOPMENTTOOLSPATH</c> is set by
-    /// the workflow and <see cref="BcToolsLocator.ResolveToolsDirectory"/> picks it up.
+    /// the workflow and <see cref="BcToolsLocator.ResolveToolsDirectory(string?)"/> picks it up.
     /// </summary>
     internal static readonly string? BcToolsPath = ResolveBcToolsPath();
 
@@ -211,9 +211,12 @@ public sealed class AlMcpFixture : IAsyncLifetime
         if (!IsAvailable)
         {
             if (RequireAlMcp)
+            {
                 throw new InvalidOperationException(
                     "ALCOPS_TESTS_REQUIRE_ALMCP is set but almcp is not available. " +
                     "Ensure BC DevTools are extracted and BCDEVELOPMENTTOOLSPATH is set.");
+            }
+
             return;
         }
 

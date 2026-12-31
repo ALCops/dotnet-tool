@@ -1,7 +1,6 @@
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
-using ALCops.Mcp.Services;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -200,8 +199,10 @@ internal static class McpHost
         foreach (var method in methods)
         {
             if (!method.IsPublic || !method.IsStatic)
+            {
                 throw new InvalidOperationException(
                     $"[McpServerTool] method {method.DeclaringType?.FullName}.{method.Name} must be public static.");
+            }
         }
 
         return methods;

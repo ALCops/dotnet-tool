@@ -3,7 +3,9 @@ using Microsoft.Extensions.Logging;
 
 namespace ALCops.Mcp.Services;
 
+#pragma warning disable CA1001 // StopAsync disposes _cts, after the background task has ended.
 internal sealed class AlMcpProxyStartup : IHostedService
+#pragma warning restore CA1001
 {
     private readonly AlMcpProxy _proxy;
     private readonly ILogger<AlMcpProxyStartup> _logger;

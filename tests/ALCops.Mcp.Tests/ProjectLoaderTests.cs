@@ -10,8 +10,11 @@ public class ProjectLoaderTests
         // Fixtures are copied to output directory via CopyToOutputDirectory
         var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", name);
         if (!Directory.Exists(path))
+        {
             throw new DirectoryNotFoundException(
                 $"Test fixture '{name}' not found at {path}. Ensure fixtures are copied to output.");
+        }
+
         return path;
     }
 
@@ -147,7 +150,7 @@ public class ProjectLoaderTests
 
             Assert.False(File.Exists(stray));
             Assert.True(File.Exists(dependencyTemp));
-            Assert.DoesNotContain(session.FilePathToDocumentId.Keys, k => k.EndsWith(GuardedFileWriter.TempSuffix));
+            Assert.DoesNotContain(session.FilePathToDocumentId.Keys, k => k.EndsWith(GuardedFileWriter.TempSuffix, StringComparison.Ordinal));
         }
         finally
         {

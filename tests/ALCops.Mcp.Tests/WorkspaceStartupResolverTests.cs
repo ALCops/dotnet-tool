@@ -9,7 +9,7 @@ namespace ALCops.Mcp.Tests;
 /// which analyzers run and which rules are suppressed: almcp in MCP mode never reads
 /// .vscode/settings.json, and has no per-call analyzer or ruleset parameter.
 /// </summary>
-public class WorkspaceStartupResolverTests : IDisposable
+public sealed class WorkspaceStartupResolverTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), $"alcops-startup-test-{Guid.NewGuid():N}");
 
@@ -19,7 +19,7 @@ public class WorkspaceStartupResolverTests : IDisposable
             Directory.Delete(_root, recursive: true);
     }
 
-    private WorkspaceStartupResolver CreateResolver(params string[] projects)
+    private static WorkspaceStartupResolver CreateResolver(params string[] projects)
     {
         var (analyzerResolver, loader) = TestAnalyzers.CreateAnalyzerResolver();
         return new WorkspaceStartupResolver(

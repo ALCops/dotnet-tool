@@ -42,6 +42,7 @@ jobs:
               src/* | tests/*) return 0 ;;
               *.sln | *.csproj | *.props | *.targets) return 0 ;;
               global.json | nuget.config | GitVersion.yml) return 0 ;;
+              .editorconfig | */.editorconfig) return 0 ;;
               .github/workflows/* | .github/actions/*) return 0 ;;
               *) return 1 ;;
             esac

@@ -47,17 +47,17 @@ public sealed class ExternalAnalyzerLoader
                 return ResolveFromToolsOrProject(spec.GetDllFileName(), projectPath);
 
             case AnalyzerSpecKind.AnalyzerFolderRelative:
-            {
-                var provisioned = _provisionedFolder?.Invoke();
-                if (provisioned is not null)
                 {
-                    var provCandidate = Path.Combine(provisioned, spec.GetDllFileName());
-                    if (File.Exists(provCandidate))
-                        return provCandidate;
-                }
+                    var provisioned = _provisionedFolder?.Invoke();
+                    if (provisioned is not null)
+                    {
+                        var provCandidate = Path.Combine(provisioned, spec.GetDllFileName());
+                        if (File.Exists(provCandidate))
+                            return provCandidate;
+                    }
 
-                return ResolveFromToolsOrProject(spec.GetDllFileName(), projectPath);
-            }
+                    return ResolveFromToolsOrProject(spec.GetDllFileName(), projectPath);
+                }
 
             case AnalyzerSpecKind.DllPath:
                 return Path.IsPathRooted(spec.RawValue)

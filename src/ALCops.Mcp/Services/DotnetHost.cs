@@ -22,7 +22,9 @@ internal static class DotnetHost
 
         if (processPath is not null &&
             Path.GetFileName(processPath).Equals(ExeName, StringComparison.OrdinalIgnoreCase))
+        {
             return processPath;
+        }
 
         foreach (var envVar in new[] { "DOTNET_ROOT", "DOTNET_ROOT_X64" })
         {

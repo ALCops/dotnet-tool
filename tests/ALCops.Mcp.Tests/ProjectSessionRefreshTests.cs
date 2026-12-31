@@ -3,7 +3,7 @@ using Xunit;
 
 namespace ALCops.Mcp.Tests;
 
-public class ProjectSessionRefreshTests : IDisposable
+public sealed class ProjectSessionRefreshTests : IDisposable
 {
     private readonly string _projectPath;
     private readonly ProjectSessionManager _sessionManager;
@@ -277,7 +277,7 @@ public class ProjectSessionRefreshTests : IDisposable
         Assert.False(File.Exists(stale));
         Assert.True(File.Exists(fresh));
         Assert.True(File.Exists(dependencyTemp));
-        Assert.DoesNotContain(session.FilePathToDocumentId.Keys, k => k.EndsWith(GuardedFileWriter.TempSuffix));
+        Assert.DoesNotContain(session.FilePathToDocumentId.Keys, k => k.EndsWith(GuardedFileWriter.TempSuffix, StringComparison.Ordinal));
     }
 
     [Fact]

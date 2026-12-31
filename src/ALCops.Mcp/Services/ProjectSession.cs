@@ -84,8 +84,7 @@ public sealed class ProjectSession : IDisposable
         int updated = 0, added = 0, removed = 0;
         try
         {
-            if (_disposed)
-                throw new ObjectDisposedException(nameof(ProjectSession));
+            ObjectDisposedException.ThrowIf(_disposed, this);
 
             // The age guard keeps the temp file of a concurrent apply_fix_all that is mid-commit.
             ProjectLoader.SweepTempFiles(ProjectPath, TimeSpan.FromSeconds(30));

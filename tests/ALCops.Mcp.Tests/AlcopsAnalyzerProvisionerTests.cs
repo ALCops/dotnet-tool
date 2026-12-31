@@ -1,7 +1,6 @@
 using System.IO.Compression;
 using System.Net;
 using System.Text.Json;
-using ALCops.Mcp;
 using ALCops.Mcp.Services;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -9,7 +8,7 @@ using Xunit;
 
 namespace ALCops.Mcp.Tests;
 
-public class AlcopsAnalyzerProvisionerTests : IDisposable
+public sealed class AlcopsAnalyzerProvisionerTests : IDisposable
 {
     private readonly string _cacheRoot = Path.Combine(
         Path.GetTempPath(), $"alcops-provisioner-test-{Guid.NewGuid():N}");

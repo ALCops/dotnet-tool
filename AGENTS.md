@@ -37,7 +37,15 @@ dotnet test --configuration Release
 dotnet pack src/ALCops.Mcp/ALCops.Mcp.csproj --configuration Release --output ./artifacts
 ```
 
-There are no linters in this repository.
+### Quality gates
+
+Every warning is a build error: compiler, .NET analyzers (`latest-recommended`), Roslynator, `xunit.analyzers` and the enforced code styles. `dotnet format --verify-no-changes` must pass as well; CI runs it in a job of its own ("Verify formatting"). The files come from `../Analyzers/`, and each states where it differs.
+
+- `Directory.Build.props`: the settings and analyzer packages every project shares.
+- `Directory.Packages.props`: every `PackageReference` version. Never put `Version=` in a csproj; only the BC DevTools `PackageDownload` keeps its version there (`BcDevToolsVersion`).
+- `.editorconfig`: code style and rule-wide exceptions, each with a reason. A single-site exception is a `#pragma` with a reason.
+
+`.editorconfig` pins LF for `.cs` files, so `dotnet format` writes LF on Windows too; git stores LF (`.gitattributes`), but does not normalize `tests/**/Contracts/**` and `tests/**/Fixtures/**`.
 
 ### BC DevTools dependency
 

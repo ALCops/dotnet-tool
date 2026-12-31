@@ -3,7 +3,6 @@ using ALCops.Mcp.Models;
 using ALCops.Mcp.Services;
 using ALCops.Mcp.Tools;
 using Microsoft.Dynamics.Nav.CodeAnalysis.CodeFixes;
-using Microsoft.Dynamics.Nav.CodeAnalysis.Diagnostics;
 using ModelContextProtocol.Protocol;
 using Xunit;
 
