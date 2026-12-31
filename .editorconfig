@@ -34,6 +34,10 @@ generated_code = true
 indent_size = 4
 
 [*.cs]
+# Without this, `dotnet format` on Windows writes CRLF into the lines it changes, and git does not normalize the
+# files under tests/**/Contracts/** (-text in .gitattributes).
+end_of_line = lf
+
 # --- Code style (IDE*) ------------------------------------------------------
 # Only styles the codebase already follows uniformly are enforced; the rest are suggestions.
 csharp_style_var_for_built_in_types = true:suggestion
