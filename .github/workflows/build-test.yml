@@ -5,7 +5,7 @@ name: Build and Test
 # the three DevTools DLLs hot-swapped (the compatibility matrix). The matrix runs on the
 # operating systems in matrix-os, each with the test binary its own floor leg built: Ubuntu
 # only by default (pull requests), all three in the weekly run. The formatting is verified in
-# a job of its own.
+# a job of its own. Every job is required: the last one, "Required legs", is the verdict.
 
 on:
   workflow_call:
@@ -33,7 +33,7 @@ on:
         description: "The lowest stable BC DevTools version (the compile floor)"
         value: ${{ jobs.setup.outputs.lowest-version }}
       required-result:
-        description: "success when the required jobs passed (floor on Ubuntu and Windows, formatting, collected results), failure when not, empty when nothing was built. With publish-report any failed test, informational legs included, makes it failure. An informational job without a runner turns the workflow's result into 'abandoned', and an abandoned workflow does not pass outputs on, which is why ci-result in pull-request.yml reads the conclusion of the job 'Required legs' instead"
+        description: "success when every job passed (floor and version matrix on every system asked for, formatting, a result file from every leg), failure when not, empty when nothing was built. A job without a runner turns the workflow's result into 'abandoned', and an abandoned workflow does not pass outputs on, which is why ci-result in pull-request.yml reads the conclusion of the job 'Required legs' instead"
         value: ${{ jobs.verdict.outputs.result }}
   workflow_dispatch:
 
@@ -128,14 +128,15 @@ jobs:
       - name: Build against BC DevTools v${{ needs.setup.outputs.lowest-version }} (lowest stable)
         run: dotnet build --configuration Release -p:BcDevToolsVersion=${{ needs.setup.outputs.lowest-version }}
 
-      # Before the tests, so a failing test at the macOS floor (informational) does not take the
-      # macOS legs of the version matrix with it.
       - name: Upload the test build for the version matrix
         uses: actions/upload-artifact@v4
         with:
           name: test-build-${{ matrix.os }}
           path: tests/ALCops.Mcp.Tests/bin/Release/net10.0/
-          retention-days: 1
+          # As long as the result files, so "rerun the failed jobs" works for 7 days. After that,
+          # rerun all jobs: the results of the legs that passed are gone too, and the check that
+          # every leg has a result file needs them.
+          retention-days: 7
 
       - name: Test
         run: dotnet test --configuration Release --no-build --logger "trx;LogFileName=results-floor-${{ matrix.os }}.trx"
@@ -172,16 +173,14 @@ jobs:
       - name: Verify formatting
         run: dotnet format --verify-no-changes --no-restore
 
-  # macOS is informational until the almcp-backed test of issue #27 is deterministic there
-  # (WP02 owns "CI green on all three operating systems"); Ubuntu and Windows gate the PR.
-  # It is a job of its own, so the version matrix does not wait for it: when GitHub has no
-  # macOS runner, the job ends as cancelled after 15 minutes, and continue-on-error does not
-  # cover a job that never started (issue #55).
+  # Required like Ubuntu and Windows, but a job of its own, so the version matrix does not wait
+  # for it: when GitHub has no macOS runner, the job ends as cancelled after 15 minutes without
+  # having started (issue #55). That is red by design, because nothing was tested on macOS; the
+  # remedy is to rerun the failed jobs.
   build-macos:
     name: Build and test at the floor (${{ matrix.os }})
     needs: setup
     runs-on: ${{ matrix.os }}
-    continue-on-error: true
     strategy:
       matrix:
         os: [macos-latest]
@@ -194,10 +193,6 @@ jobs:
     # The operating system is in the name when it is not Ubuntu, the one a pull request runs.
     name: "Test (v${{ matrix.version }}${{ matrix.os != 'ubuntu-latest' && format(', {0}', matrix.os) || '' }})"
     needs: [setup, build]
-    # The matrix is informational until WP02 settles it: a new prerelease that breaks a test
-    # shows in the test report, and does not block the floor legs above.
-    continue-on-error: true
-
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.setup.outputs.matrix) }}
@@ -280,16 +275,14 @@ jobs:
 
   # The version matrix on macOS, when matrix-os asks for it (the weekly run). A job of its own
   # because it needs the test build of build-macos, and the matrix of a pull request must not
-  # wait for a macOS runner. Informational like that floor leg: nothing gates on it, so a leg
-  # that never gets a runner, or a skipped job after a floor leg that never got one, blocks
-  # nothing.
+  # wait for a macOS runner. Required when asked for: the verdict accepts "skipped" only when
+  # matrix-os has no macOS, not after a floor leg that failed or never got a runner.
   # No name on purpose: a skipped job shows "${{ matrix.version }}" unevaluated in the checks of
   # every pull request, while the default name is "test-macos", with version and system per leg.
   test-macos:
     if: needs.setup.outputs.matrix-macos != ''
     runs-on: ${{ matrix.os }}
     needs: [setup, build-macos]
-    continue-on-error: true
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.setup.outputs.matrix-macos) }}
@@ -299,8 +292,8 @@ jobs:
   report:
     runs-on: ubuntu-latest
     name: Collect test results
-    # macOS results are in the report when there are any; always() covers the case without.
-    needs: [build, build-macos, test, test-macos]
+    # always(), so the results of a run with failed legs are collected as well.
+    needs: [setup, build, build-macos, test, test-macos]
     if: always() && needs.build.result != 'skipped'
     # No permissions block here: a called workflow cannot ask for more than its caller grants.
     # scheduled-test.yml grants checks: write for the report step; pull requests report through
@@ -330,8 +323,35 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      # A leg that produced no result file tested nothing, whatever its conclusion says. After
+      # the upload, so the results that do exist are reported.
+      - name: Check that every leg has a result file
+        shell: bash
+        env:
+          MATRIX: ${{ needs.setup.outputs.matrix }}
+          # Empty when matrix-os has no macOS.
+          MATRIX_MACOS: ${{ needs.setup.outputs.matrix-macos }}
+        run: |
+          python3 - <<'EOF'
+          import json, os, pathlib, sys
+
+          # The legs of the jobs build and build-macos; the names are the LogFileName values above.
+          expected = [f'results-floor-{o}.trx' for o in ('ubuntu-latest', 'windows-latest', 'macos-latest')]
+          for text in (os.environ['MATRIX'], os.environ['MATRIX_MACOS']):
+              if text:
+                  matrix = json.loads(text)
+                  expected += [f'results-{v}-{o}.trx' for v in matrix['version'] for o in matrix['os']]
+
+          present = {p.name for p in pathlib.Path('test-results').rglob('*.trx')}
+          missing = [name for name in expected if name not in present]
+          print(f'result files: expected {len(expected)}, found {len(expected) - len(missing)}')
+          if missing:
+              print(f'::error::Result files: expected {len(expected)}, found {len(expected) - len(missing)}. Missing: {", ".join(missing)}')
+              sys.exit(1)
+          EOF
+
       - name: Publish test report
-        if: inputs.publish-report
+        if: ${{ !cancelled() && inputs.publish-report }}
         uses: dorny/test-reporter@v2
         with:
           name: Test results
@@ -342,10 +362,9 @@ jobs:
           fail-on-error: true
           fail-on-empty: true
 
-  # What a caller gates on: the floor on Ubuntu and Windows, the formatting and the collected
-  # results. The macOS leg and the version matrix, on every system, are informational: their
-  # results are printed and not judged. With publish-report, though, the report job fails on
-  # any failed test, informational legs included, and so does this one.
+  # What a caller gates on: the floor and the version matrix on every system asked for, the
+  # formatting and the collected results. Anything but success is red, so also a leg that was
+  # cancelled because GitHub had no runner for it within 15 minutes.
   verdict:
     runs-on: ubuntu-latest
     # ci-result in pull-request.yml finds this job by its name (REQUIRED_JOB there).
@@ -365,13 +384,29 @@ jobs:
           MACOS: ${{ needs.build-macos.result }}
           MATRIX: ${{ needs.test.result }}
           MATRIX_MACOS: ${{ needs.test-macos.result }}
+          MATRIX_MACOS_ASKED: ${{ contains(inputs.matrix-os, 'macos') }}
         run: |
-          echo "required: floor on Ubuntu and Windows: $BUILD, formatting: $FORMAT, collected results: $REPORT"
-          # continue-on-error reports a failed leg as success here; its own check shows the failure.
-          echo "informational (success = it ran, tests may have failed): floor on macOS: $MACOS, version matrix: $MATRIX, version matrix on macOS (skipped = not asked for, or its floor leg did not run): $MATRIX_MACOS"
-          result=failure
-          if [ "$BUILD" = "success" ] && [ "$FORMAT" = "success" ] && [ "$REPORT" = "success" ]; then
-            result=success
+          result=success
+          require() {
+            echo "$1: $2"
+            if [ "$2" != "success" ]; then
+              result=failure
+              echo "::error::$1: $2"
+              case "$2" in
+                cancelled | abandoned)
+                  echo "GitHub gives up on a leg that has no runner for 15 minutes; if that is what happened, rerun the failed jobs." ;;
+              esac
+            fi
+          }
+          require "floor on Ubuntu and Windows" "$BUILD"
+          require "floor on macOS" "$MACOS"
+          require "version matrix" "$MATRIX"
+          if [ "$MATRIX_MACOS_ASKED" = "true" ]; then
+            require "version matrix on macOS" "$MATRIX_MACOS"
+          else
+            echo "version matrix on macOS: not asked for"
           fi
+          require "formatting" "$FORMAT"
+          require "collected results" "$REPORT"
           echo "result=$result" | tee -a "$GITHUB_OUTPUT"
           [ "$result" = "success" ]

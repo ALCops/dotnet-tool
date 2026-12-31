@@ -9,8 +9,10 @@ on:
       - "release/**"
     types: [opened, synchronize, reopened, ready_for_review]
 
-# A new push supersedes the run for the previous commit; cancelling it also keeps
-# test-report.yml (which skips cancelled runs) from reporting stale results.
+# A new push supersedes the run for the previous commit. For a pull request from this
+# repository, test-report.yml skips the cancelled run, because the pull request has moved past
+# its commit. It cannot tell for a fork: a cancelled run that has results is reported there, on
+# its own older commit.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
   cancel-in-progress: true
@@ -90,8 +92,9 @@ jobs:
   # code changed, on a same-repository release merge-back and for drafts; a failed "changes"
   # job also skips it, which is why its own result is evaluated here. When it ran, the
   # conclusion of its "Required legs" job decides, read through the API. The result of
-  # build-and-test does not: an informational job that never got a runner makes it
-  # "abandoned", and GitHub then passes no outputs on either (issue #55).
+  # build-and-test does not: a job that never got a runner makes it "abandoned", and GitHub
+  # then passes no outputs on either (issue #55). Such a job makes this check red too, macOS
+  # included, because nothing was tested there; the step names it and says to rerun.
   # A draft is not built, so its check gets another name: a green "CI result" on the same
   # commit would let the pull request merge between "ready for review" and the start of the
   # run that builds it.
@@ -124,7 +127,16 @@ jobs:
           fi
 
           # A failed call stops the step here (bash -e), so it is red as well.
-          required=$(gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100" \
-            --paginate --jq '.jobs[] | select(.name == env.REQUIRED_JOB) | .conclusion // "no conclusion"')
+          jobs="repos/$REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100"
+          required=$(gh api "$jobs" --paginate \
+            --jq '.jobs[] | select(.name == env.REQUIRED_JOB) | .conclusion // "no conclusion"')
           echo "$REQUIRED_JOB: ${required:-job not found}"
-          [ "$required" = "success" ]
+          [ "$required" != "success" ] || exit 0
+
+          # Only for the message: a cancelled job without a single step never started.
+          gh api "$jobs" --paginate \
+            --jq '.jobs[] | select(.conclusion == "cancelled" and (.steps | length) == 0) | .name' |
+            while IFS= read -r job; do
+              echo "::error::$job never started: GitHub assigned no runner within 15 minutes, or the run was cancelled. Rerun the failed jobs."
+            done
+          exit 1
