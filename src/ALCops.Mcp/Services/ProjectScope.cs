@@ -6,8 +6,6 @@ namespace ALCops.Mcp.Services;
 /// </summary>
 internal static class ProjectScope
 {
-    internal static readonly ModelContextProtocol.Protocol.CallToolResult Throwaway = new();
-
     private const string EmptyProjectListMessage =
         "No AL project available. Pass projectPath, or start the server from a folder " +
         "containing app.json (or use --projects).";
