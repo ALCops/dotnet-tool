@@ -162,6 +162,49 @@ public sealed class AlMcpProxyShutdownTests : IDisposable
     }
 
     /// <summary>
+    /// A call that fails with anything but a 404 is not retried, but its session is ended too, before the caller
+    /// gets the error. A stuck child does not answer that.
+    /// </summary>
+    [NodeFact]
+    public async Task ForwardAsync_FailedSessionDoesNotEnd_WarnsAndReturnsTheErrorAfterTheGracePeriod()
+    {
+        var proxy = CreateProxy(ShortGrace, "fail-mute-goodbye");
+        await proxy.StartAsync(_cts.Token);
+        OpenChild(proxy);
+
+        var failed = await proxy.ForwardAsync("al_build", null, _cts.Token).WaitAsync(HangGuard);
+
+        Assert.True(failed.IsError);
+        Assert.Single(_logger.Lines, l => l.Contains("did not end its failed MCP session", StringComparison.Ordinal));
+        AssertCalledOnTheSecondSession(await proxy.ForwardAsync("al_build", null, _cts.Token).WaitAsync(HangGuard));
+    }
+
+    /// <summary>As above, but the grace period never ends: only the token of the caller can end the wait.</summary>
+    [NodeFact]
+    public async Task ForwardAsync_CancelledWhileTheFailedSessionDoesNotEnd_ThrowsAndTheNextCallWorks()
+    {
+        var proxy = CreateProxy(EndlessGrace, "fail-mute-goodbye");
+        await proxy.StartAsync(_cts.Token);
+        OpenChild(proxy);
+
+        using var call = new CancellationTokenSource();
+        _logger.OnLine = line =>
+        {
+            if (line.Contains("ignoring the goodbye", StringComparison.Ordinal))
+                call.Cancel();
+        };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => proxy.ForwardAsync("al_build", null, call.Token).WaitAsync(HangGuard));
+
+        Assert.True(call.IsCancellationRequested, "the child was never asked to end the failed session");
+
+        // The call had failed before it was cancelled, and the caller no longer gets to see why.
+        Assert.Single(_logger.Lines, l => l.Contains("Error forwarding tool call", StringComparison.Ordinal));
+        AssertCalledOnTheSecondSession(await proxy.ForwardAsync("al_build", null, _cts.Token).WaitAsync(HangGuard));
+    }
+
+    /// <summary>
     /// A start that does not react to its cancellation. Here it is held in the launch, past its own check of
     /// the token. The stop has to wait for that launch, although the host has run out of patience: returning
     /// would let the server exit before anything kills the child.

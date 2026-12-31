@@ -7,6 +7,7 @@
 //   node fake-almcp.cjs mute-goodbye --port <port> ...         never answers the DELETE that ends the session
 //   node fake-almcp.cjs evict --port <port> ...                answers a tools/call on its first session with 404
 //   node fake-almcp.cjs evict-mute-goodbye --port <port> ...   both of the above
+//   node fake-almcp.cjs fail-mute-goodbye --port <port> ...    as evict-mute-goodbye, but it answers with 500
 //
 // It refuses the GET stream, so a client can only learn from its own request that the session is gone.
 
@@ -15,8 +16,9 @@ const http = require('node:http');
 
 const mode = process.argv[2];
 const port = Number(process.argv[process.argv.indexOf('--port') + 1]);
-const muteGoodbye = mode === 'mute-goodbye' || mode === 'evict-mute-goodbye';
+const muteGoodbye = mode === 'mute-goodbye' || mode === 'evict-mute-goodbye' || mode === 'fail-mute-goodbye';
 const evictFirstSession = mode === 'evict' || mode === 'evict-mute-goodbye';
+const failFirstSession = mode === 'fail-mute-goodbye';
 let sessions = 0;
 
 const server = http.createServer((request, response) => {
@@ -63,6 +65,11 @@ const server = http.createServer((request, response) => {
         } else if (method === 'tools/call') {
             if (evictFirstSession && session === 'fake-1') {
                 response.writeHead(404).end();
+                return;
+            }
+
+            if (failFirstSession && session === 'fake-1') {
+                response.writeHead(500).end();
                 return;
             }
 
