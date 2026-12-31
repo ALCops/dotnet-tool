@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using ALCops.Mcp.Services;
 using Xunit;
 
@@ -112,6 +113,15 @@ internal static class TestAnalyzers
 
         foreach (var directory in Directory.GetDirectories(sourceDir))
             CopyDirectory(directory, Path.Combine(destDir, Path.GetFileName(directory)));
+    }
+
+    /// <summary>Sets one property of the project's app.json to the JSON value in <paramref name="json"/>.</summary>
+    public static void SetAppJson(string projectPath, string property, string json)
+    {
+        var path = Path.Combine(projectPath, "app.json");
+        var appJson = JsonNode.Parse(File.ReadAllText(path))!;
+        appJson[property] = JsonNode.Parse(json);
+        File.WriteAllText(path, appJson.ToJsonString());
     }
 
     private static string JsonEscape(string value) => $"\"{value.Replace("\\", "\\\\").Replace("\"", "\\\"")}\"";

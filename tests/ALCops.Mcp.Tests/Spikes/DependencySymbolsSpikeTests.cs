@@ -1,4 +1,3 @@
-using System.Text.Json.Nodes;
 using ALCops.Mcp.Models;
 using ALCops.Mcp.Services;
 using ALCops.Mcp.Tools;
@@ -15,9 +14,9 @@ namespace ALCops.Mcp.Tests.Spikes;
 /// Spike a (F12, D12): the tool's own compilation against <c>al compile</c> on the same project.
 /// See docs/reference/spikes/a-missing-dependency-symbols.md.
 ///
-/// <para>The tests named <c>Today_*</c> assert the 0.x gap, so they pass while it exists. WP04 (build
-/// parity) closes it: they then fail, and their message says what the assertion becomes. The other
-/// tests are controls and hold before and after WP04.</para>
+/// <para>The spike found that the 0.x compilation had no dependency symbols and ignored app.json's
+/// compiler options. WP04 closed that, so these are now the regression tests of the workspace: the tool
+/// reports what <c>al compile</c> reports.</para>
 /// </summary>
 [Trait("Spike", "a")]
 public sealed class DependencySymbolsSpikeTests : IDisposable
@@ -38,45 +37,34 @@ public sealed class DependencySymbolsSpikeTests : IDisposable
     // --- Dependency symbols ----------------------------------------------------------------------
 
     [AlCompilerFact]
-    public async Task Today_ObjectsOfADependencyAreMissing()
+    public async Task ObjectsOfADependencyAreFound()
     {
         var project = await CreateDependencyConsumerAsync();
 
         var compiler = await CompileAsync(project);
-        var tool = await ToolDiagnosticsAsync(project);
 
         Assert.Empty(compiler);
-        AssertGap(compiler, tool,
-            onlyInTool:
-            [
-                new("ConsumerMgt.al", 5, 26, "error", "AL0185"),
-                new("ConsumerMgt.al", 6, 24, "error", "AL0185"),
-                new("ConsumerTableExt.al", 1, 51, "error", "AL0247"),
-            ],
-            parity: "the references of app.json are declared, so the tool reports no missing symbol.");
+        AssertAgrees(compiler, await ToolDiagnosticsAsync(project), "on the objects of a dependency");
     }
 
     [AlCompilerFact]
-    public async Task Today_GetFixesMissesARuleThatNeedsASymbolOfADependency()
+    public async Task GetFixesFindsARuleThatNeedsASymbolOfADependency()
     {
         var project = await CreateDependencyConsumerAsync();
         var (onDependency, onOwnTable) = await CompileUseValidateAsync(project);
 
-        // Control: the same rule on a table of the project itself is found, so what follows is the
-        // missing symbol and not the analyzer set-up.
+        // Control: the same rule on a table of the project itself, so a failure below is the symbol of
+        // the dependency and not the analyzer set-up.
         var own = await GetFixesAsync(project, onOwnTable);
         Assert.NotEmpty(ToolResultAssert.OkAs<GetFixesResult>(own).Fixes);
 
         var result = await GetFixesAsync(project, onDependency);
-        Assert.True(result.IsError == true,
-            $"WP04 parity: get_fixes returns the fix for {onDependency}, which al compile reports. " +
-            "If it does now, replace the lines below by the control's assertion.");
-        ToolResultAssert.Error(result, "NotFound", "NoDiagnosticAtPosition");
+        Assert.NotEmpty(ToolResultAssert.OkAs<GetFixesResult>(result).Fixes);
     }
 
     /// <summary>
     /// The cause, isolated: the package, the package cache path and the analyzers are all right, only
-    /// the declaration is missing. Holds before and after WP04.
+    /// the declaration was missing in 0.x. Holds before and after WP04.
     /// </summary>
     [AlCompilerFact]
     public async Task DeclaringTheReferencesOfAppJsonIsEnoughForTheDependencySymbols()
@@ -113,56 +101,49 @@ public sealed class DependencySymbolsSpikeTests : IDisposable
         AssertAgrees(compiler, await ToolDiagnosticsAsync(project), "without options in app.json");
     }
 
+    /// <summary>The code inside <c>#if SPIKE_SYMBOL</c> is compiled, so its warning is reported as well.</summary>
     [AlCompilerFact]
-    public Task Today_PreprocessorSymbolsAreIgnored() =>
-        AssertOptionGapAsync("preprocessorSymbols",
-            onlyInCompiler: [new("PreprocessorSymbols.al", 8, 26, "warning", "AL0432")],
-            parity: "the code inside '#if SPIKE_SYMBOL' is compiled, so its warning is reported.");
+    public Task PreprocessorSymbolsAreApplied() =>
+        AssertOptionIsAppliedAsync("preprocessorSymbols",
+            [ImplicitWith, new("PreprocessorSymbols.al", 8, 26, "warning", "AL0432"), ObsoleteCall]);
 
     [AlCompilerFact]
-    public Task Today_SuppressWarningsIsIgnored() =>
-        AssertOptionGapAsync("suppressWarnings",
-            onlyInTool: [ObsoleteCall],
-            parity: "the suppressed warning is not reported.");
+    public Task SuppressWarningsIsApplied() =>
+        AssertOptionIsAppliedAsync("suppressWarnings", [ImplicitWith]);
 
     [AlCompilerFact]
-    public async Task Today_GetFixesOffersAFixForARuleInSuppressWarnings()
+    public async Task GetFixesFindsNothingForARuleInSuppressWarnings()
     {
         var project = await CreateDependencyConsumerAsync();
         var (_, onOwnTable) = await CompileUseValidateAsync(project);
-        SetAppJson(project, "suppressWarnings", $"[\"{UseValidate}\"]");
+        TestAnalyzers.SetAppJson(project, "suppressWarnings", $"[\"{UseValidate}\"]");
         Assert.Empty(await CompileAsync(project, UseValidateAnalyzer));
 
         var result = await GetFixesAsync(project, onOwnTable);
 
-        Assert.True(result.IsError != true,
-            $"WP04 parity: get_fixes answers NotFound / NoDiagnosticAtPosition for {onOwnTable}, because app.json " +
-            "suppresses the rule. If it does now, assert that error here.");
-        Assert.NotEmpty(ToolResultAssert.OkAs<GetFixesResult>(result).Fixes);
+        ToolResultAssert.Error(result, "NotFound", "NoDiagnosticAtPosition");
     }
 
+    /// <summary>Syntax newer than the app's runtime is an error.</summary>
     [AlCompilerFact]
-    public Task Today_RuntimeIsIgnored() =>
-        AssertOptionGapAsync("runtime",
-            onlyInCompiler: [new("Runtime.al", 5, 14, "error", "AL0666")],
-            parity: "syntax newer than the app's runtime is an error.");
+    public Task RuntimeIsApplied() =>
+        AssertOptionIsAppliedAsync("runtime",
+            [ImplicitWith, new("Runtime.al", 5, 14, "error", "AL0666"), ObsoleteCall]);
 
+    /// <summary>With <c>NoImplicitWith</c> the bare field name is an error, not the implicit-with warning.</summary>
     [AlCompilerFact]
-    public Task Today_FeaturesAreIgnored() =>
-        AssertOptionGapAsync("features",
-            onlyInCompiler: [ImplicitWith with { Severity = "error", Id = "AL0118" }],
-            onlyInTool: [ImplicitWith],
-            parity: "with NoImplicitWith the bare field name is an error, not the implicit-with warning.");
+    public Task FeaturesAreApplied() =>
+        AssertOptionIsAppliedAsync("features",
+            [ImplicitWith with { Severity = "error", Id = "AL0118" }, ObsoleteCall]);
 
+    /// <summary>The app compiles for OnPrem, where the implicit <c>with</c> is no warning.</summary>
     [AlCompilerFact]
-    public Task Today_TargetIsIgnored() =>
-        AssertOptionGapAsync("target",
-            onlyInTool: [ImplicitWith],
-            parity: "the app compiles for OnPrem, where the implicit with is no warning.");
+    public Task TargetIsApplied() =>
+        AssertOptionIsAppliedAsync("target", [ObsoleteCall]);
 
     /// <summary>
-    /// The compiler's own manifest-to-options mapping, applied to the tool's project, closes each gap
-    /// above. Holds before and after WP04.
+    /// The compiler's own manifest-to-options mapping, applied to the tool's project, is all that each
+    /// option above needs. Holds before and after WP04.
     /// </summary>
     [AlCompilerFact]
     public async Task ApplyingTheManifestOptionsIsEnoughForTheCompilerOptions()
@@ -179,7 +160,7 @@ public sealed class DependencySymbolsSpikeTests : IDisposable
 
     /// <summary>
     /// The same mapping seen through <c>get_fixes</c>: the counterpart of
-    /// <see cref="Today_GetFixesOffersAFixForARuleInSuppressWarnings"/>. Holds before and after WP04.
+    /// <see cref="GetFixesFindsNothingForARuleInSuppressWarnings"/>. Holds before and after WP04.
     /// </summary>
     [AlCompilerFact]
     public async Task ApplyingTheManifestOptionsIsEnoughForGetFixesToHonourSuppressWarnings()
@@ -192,7 +173,7 @@ public sealed class DependencySymbolsSpikeTests : IDisposable
         var before = await GetFixesAsync(project, onOwnTable);
         Assert.NotEmpty(ToolResultAssert.OkAs<GetFixesResult>(before).Fixes);
 
-        SetAppJson(project, "suppressWarnings", $"[\"{UseValidate}\"]");
+        TestAnalyzers.SetAppJson(project, "suppressWarnings", $"[\"{UseValidate}\"]");
         Assert.Empty(await CompileAsync(project, UseValidateAnalyzer));
         await ApplyManifestOptionsAsync(project);
 
@@ -222,28 +203,7 @@ public sealed class DependencySymbolsSpikeTests : IDisposable
             .Select(name => Path.Combine(AppContext.BaseDirectory, name)),
     ];
 
-    /// <summary>
-    /// Fails unless the tool and the compiler differ in exactly the given diagnostics. The message
-    /// states the outcome WP04 has to produce; the assertion then becomes <see cref="AssertAgrees"/>.
-    /// </summary>
-    internal static void AssertGap(
-        IReadOnlyList<ReportedDiagnostic> compiler,
-        IReadOnlyList<ReportedDiagnostic> tool,
-        ReportedDiagnostic[]? onlyInCompiler = null,
-        ReportedDiagnostic[]? onlyInTool = null,
-        string parity = "")
-    {
-        var missed = Without(compiler, tool);
-        var extra = Without(tool, compiler);
-
-        Assert.True(
-            missed.SequenceEqual(ReportedDiagnostic.Sorted(onlyInCompiler ?? []))
-                && extra.SequenceEqual(ReportedDiagnostic.Sorted(onlyInTool ?? [])),
-            $"WP04 parity: {parity} When both lists below are empty, that is reached and this test's expected " +
-            $"gap goes away.\n{Describe(missed, extra)}");
-    }
-
-    /// <summary>Fails when the tool and the compiler differ at all: the baseline of the tests that expect a gap.</summary>
+    /// <summary>Fails when the tool and the compiler differ at all.</summary>
     internal static void AssertAgrees(
         IReadOnlyList<ReportedDiagnostic> compiler, IReadOnlyList<ReportedDiagnostic> tool, string condition)
     {
@@ -286,15 +246,18 @@ public sealed class DependencySymbolsSpikeTests : IDisposable
         Assert.True(session.Workspace.TryApplyChanges(withOptions));
     }
 
-    private async Task AssertOptionGapAsync(
-        string property,
-        string parity,
-        ReportedDiagnostic[]? onlyInCompiler = null,
-        ReportedDiagnostic[]? onlyInTool = null)
+    /// <summary>
+    /// With <paramref name="property"/> in app.json, <c>al compile</c> reports exactly
+    /// <paramref name="expected"/> (so the option has its effect) and the tool reports the same.
+    /// </summary>
+    private async Task AssertOptionIsAppliedAsync(string property, ReportedDiagnostic[] expected)
     {
         var project = CreateOptionsProject(property, OptionsUnderTest[property]);
 
-        AssertGap(await CompileAsync(project), await ToolDiagnosticsAsync(project), onlyInCompiler, onlyInTool, parity);
+        var compiler = await CompileAsync(project);
+
+        Assert.Equal(ReportedDiagnostic.Sorted(expected), compiler);
+        AssertAgrees(compiler, await ToolDiagnosticsAsync(project), $"with '{property}' in app.json");
     }
 
     /// <summary>Where <c>al compile</c> reports the rule: on the dependency's table and on the project's own.</summary>
@@ -335,16 +298,8 @@ public sealed class DependencySymbolsSpikeTests : IDisposable
     {
         var project = CopyFixture("AppJsonOptionsProject");
         if (property is not null && json is not null)
-            SetAppJson(project, property, json);
+            TestAnalyzers.SetAppJson(project, property, json);
         return project;
-    }
-
-    private static void SetAppJson(string project, string property, string json)
-    {
-        var path = Path.Combine(project, "app.json");
-        var appJson = JsonNode.Parse(File.ReadAllText(path))!;
-        appJson[property] = JsonNode.Parse(json);
-        File.WriteAllText(path, appJson.ToJsonString());
     }
 
     private static ProjectManifest ReadManifest(string project)
@@ -362,7 +317,7 @@ public sealed class DependencySymbolsSpikeTests : IDisposable
     }
 
     private Task<IReadOnlyList<ReportedDiagnostic>> CompileAsync(string project, IEnumerable<string>? analyzers = null) =>
-        AlCompiler.CompileAsync(project, Path.Combine(_root, "out.app"), analyzers, _cts.Token);
+        AlCompiler.CompileAsync(project, Path.Combine(_root, "out.app"), analyzers, ct: _cts.Token);
 
     private async Task<IReadOnlyList<ReportedDiagnostic>> ToolDiagnosticsAsync(string project)
     {
