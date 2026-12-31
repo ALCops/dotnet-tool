@@ -28,8 +28,9 @@ jobs:
       && (!github.event.workflow_run.pull_requests[0].head.sha
           || github.event.workflow_run.pull_requests[0].head.sha == github.event.workflow_run.head_sha)
     steps:
-      # A successful run without results built nothing (no code changed, or a draft), so
-      # there is nothing to report: build-test.yml fails a run that built but has no results.
+      # A successful run without results built nothing (no code changed, a release merge-back,
+      # or a draft), so there is nothing to report: build-test.yml fails a run that built but
+      # has no results.
       # A failed run without results still fails here.
       - name: Look for test results
         id: results
