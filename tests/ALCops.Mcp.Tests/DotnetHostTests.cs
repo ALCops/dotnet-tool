@@ -4,7 +4,7 @@ using Xunit;
 
 namespace ALCops.Mcp.Tests;
 
-public class DotnetHostTests : IDisposable
+public sealed class DotnetHostTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), $"alcops-dotnet-host-{Guid.NewGuid():N}");
 

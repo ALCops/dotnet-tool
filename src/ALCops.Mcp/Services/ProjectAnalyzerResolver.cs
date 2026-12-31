@@ -248,7 +248,7 @@ public sealed class ProjectAnalyzerResolver
         }
     }
 
-    private static IReadOnlyList<string>? ReadAnalyzerSpecsFromSettings(string projectPath)
+    private static List<string>? ReadAnalyzerSpecsFromSettings(string projectPath)
     {
         var settingsPath = Path.Combine(projectPath, ".vscode", "settings.json");
         if (!File.Exists(settingsPath))

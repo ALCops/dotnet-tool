@@ -24,7 +24,7 @@ public sealed class RulesetLoader
         return result;
     }
 
-    private async Task LoadRecursiveAsync(
+    private static async Task LoadRecursiveAsync(
         string pathOrUrl,
         Dictionary<string, RuleAction> mergedRules,
         bool enableExternalRulesets,

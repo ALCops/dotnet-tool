@@ -36,7 +36,7 @@ public sealed class ApplyFixThenCompileTests(ApplyFixAlMcpFixture fixture, ITest
 
     public void Dispose() => Cts.Dispose();
 
-    private static IDictionary<string, JsonElement> Args(object value) =>
+    private static Dictionary<string, JsonElement> Args(object value) =>
         JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(JsonSerializer.Serialize(value))!;
 
     private static string ConcatTextContent(CallToolResult result) =>

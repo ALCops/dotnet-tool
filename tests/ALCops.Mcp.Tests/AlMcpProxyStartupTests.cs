@@ -27,7 +27,7 @@ public sealed class AlMcpProxyStartupTests : IDisposable
 
     public void Dispose() => Cts.Dispose();
 
-    private static IDictionary<string, JsonElement> Args(object value) =>
+    private static Dictionary<string, JsonElement> Args(object value) =>
         JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(JsonSerializer.Serialize(value))!;
 
     private static AlMcpProxyStartup NewStartup(AlMcpProxy proxy) =>

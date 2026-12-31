@@ -8,7 +8,7 @@ using Xunit;
 
 namespace ALCops.Mcp.Tests;
 
-public class AlcopsAnalyzerProvisionerTests : IDisposable
+public sealed class AlcopsAnalyzerProvisionerTests : IDisposable
 {
     private readonly string _cacheRoot = Path.Combine(
         Path.GetTempPath(), $"alcops-provisioner-test-{Guid.NewGuid():N}");

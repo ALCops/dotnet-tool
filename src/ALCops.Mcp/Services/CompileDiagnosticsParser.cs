@@ -21,6 +21,8 @@ public sealed record AnalyzeFilter(
 
 public static partial class CompileDiagnosticsParser
 {
+    private static readonly JsonSerializerOptions ParseOptions = new() { PropertyNameCaseInsensitive = true };
+
     public static (IReadOnlyList<RawCompileDiagnostic> Diagnostics, string? Message, bool Succeeded) Parse(CallToolResult result)
     {
         if (result.StructuredContent is JsonNode structured)
@@ -46,8 +48,7 @@ public static partial class CompileDiagnosticsParser
 
     public static (IReadOnlyList<RawCompileDiagnostic> Diagnostics, string? Message, bool Succeeded) Parse(string json)
     {
-        var options = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
-        var dto = JsonSerializer.Deserialize<CompileResultDto>(json, options);
+        var dto = JsonSerializer.Deserialize<CompileResultDto>(json, ParseOptions);
 
         var diagnostics = new List<RawCompileDiagnostic>();
         if (dto?.Diagnostics is not null)

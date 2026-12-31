@@ -11,7 +11,7 @@ namespace ALCops.Mcp.Tests;
 /// <para>All tests live in one class (xunit parallelises classes, not tests within a class) because
 /// several of them mutate the process-wide BCDEVELOPMENTTOOLSPATH.</para>
 /// </summary>
-public class BcToolsLocatorTests : IDisposable
+public sealed class BcToolsLocatorTests : IDisposable
 {
     private const string MarkerDll = "Microsoft.Dynamics.Nav.CodeAnalysis.dll";
     private const string EnvVar = "BCDEVELOPMENTTOOLSPATH";

@@ -150,7 +150,7 @@ public class ProjectLoaderTests
 
             Assert.False(File.Exists(stray));
             Assert.True(File.Exists(dependencyTemp));
-            Assert.DoesNotContain(session.FilePathToDocumentId.Keys, k => k.EndsWith(GuardedFileWriter.TempSuffix));
+            Assert.DoesNotContain(session.FilePathToDocumentId.Keys, k => k.EndsWith(GuardedFileWriter.TempSuffix, StringComparison.Ordinal));
         }
         finally
         {
