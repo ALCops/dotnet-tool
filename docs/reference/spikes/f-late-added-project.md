@@ -21,6 +21,8 @@ What the tool has to do is under [For WP04 and WP06](#for-wp04-and-wp06).
 
 The tests are in `tests/ALCops.Mcp.Tests/Spikes/LateAddedProjectSpikeTests.cs` (`dotnet test --filter "Spike=f"`). They use a minimal subclass of `FileBasedWorkspace` that adds a folder with the protected manifest helpers (F21) and gives every dependency in app.json as a symbol reference. The steps the workspace lacks are separate methods of that subclass: `SynchronizeReferences` and `AddOnce`.
 
+> **Since WP04.3 (#116, 2026-12-31)** the tests call the tool's own steps instead: `AlProjectWorkspace.AddProject` and `SynchronizeProjectReferences`, and the lookup in `ProjectSessionManager`. They prove the same, and `Cycle_IsRefusedBeforeTheAdd` and `SecondAdd_IsRefusedForItsAppId` are new. A chain of three, InternalsVisibleTo between projects and two folders that differ only in case are now covered by `AlProjectWorkspaceTests`.
+
 The fixtures are those of [spike a](a-missing-dependency-symbols.md), instead of the new pair that the issue names: `DependencyConsumer` (A) depends on `Dependency` (B) and uses its table and its codeunit. "Compiles clean" means no errors or warnings. "The same compilation" means the same `Compilation` object.
 
 Every statement below is one of these:
