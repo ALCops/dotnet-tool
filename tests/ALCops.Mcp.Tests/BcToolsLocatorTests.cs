@@ -115,8 +115,22 @@ public sealed class BcToolsLocatorTests : IDisposable
     public void Resolve_BlankPath_IsTheNotFoundErrorProgramHandles(string blank)
     {
         // Path.GetFullPath throws ArgumentException for these; Program only catches InvalidOperationException.
-        Assert.Throws<InvalidOperationException>(() => BcToolsLocator.ResolveToolsDirectory(blank, null, null));
-        Assert.Throws<InvalidOperationException>(() => BcToolsLocator.ResolveToolsDirectory(null, blank, null));
+        // The tools folder below the current directory is what a blank root would find, as a relative
+        // path. Only this class probes relative to the current directory, and its tests run one by one.
+        const string tfmFolder = "net10.0";
+        Assert.False(Directory.Exists(tfmFolder), "The test owns this folder and deletes it.");
+        try
+        {
+            Directory.CreateDirectory(tfmFolder);
+            File.WriteAllText(Path.Combine(tfmFolder, MarkerDll), "stub");
+
+            Assert.Throws<InvalidOperationException>(() => BcToolsLocator.ResolveToolsDirectory(blank, null, null));
+            Assert.Throws<InvalidOperationException>(() => BcToolsLocator.ResolveToolsDirectory(null, blank, null));
+        }
+        finally
+        {
+            Directory.Delete(tfmFolder, recursive: true);
+        }
     }
 
     [Fact]

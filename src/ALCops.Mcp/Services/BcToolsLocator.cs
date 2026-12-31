@@ -177,6 +177,10 @@ public sealed class BcToolsLocator
     /// </summary>
     private static string? Probe(string root)
     {
+        // Combined with a subfolder, a blank root would probe the current directory and return a relative path.
+        if (string.IsNullOrWhiteSpace(root))
+            return null;
+
         if (HasMarker(root))
             return root;
 
