@@ -241,6 +241,8 @@ jobs:
       - name: Replace BC DevTools DLLs in test build
         shell: bash
         run: |
+          # Throwaway proof for issue 67: this leg stops before its tests.
+          [ "${{ matrix.version }}, ${{ matrix.os }}" != "18.1.43.24897, windows-latest" ]
           # The binary was compiled against the lowest version; it now runs against
           # v${{ matrix.version }} to detect runtime incompatibilities.
           echo "Replacing BC DevTools DLLs in test-build/ with v${{ matrix.version }}..."
