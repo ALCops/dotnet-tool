@@ -231,8 +231,7 @@ public sealed class AlMcpFixture : IAsyncLifetime
     {
         if (Proxy is not null)
         {
-            // Bounded, so that a child that cannot be stopped fails the run instead of hanging it.
-            await Proxy.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(90));
+            await Proxy.DisposeBoundedAsync();
         }
 
         TestAnalyzers.TryDeleteDirectory(ProjectDir);
@@ -241,6 +240,26 @@ public sealed class AlMcpFixture : IAsyncLifetime
 
 [CollectionDefinition(AlMcpFixture.CollectionName)]
 public sealed class AlMcpCollection : ICollectionFixture<AlMcpFixture>;
+
+internal static class AlMcpProxyExtensions
+{
+    // Far more than the proxy's own grace periods add up to, on any runner.
+    private static readonly TimeSpan HangGuard = TimeSpan.FromSeconds(90);
+
+    /// <summary>
+    /// Test cleanup disposes a proxy through this: a disposal that hangs fails the test, or the run when
+    /// a fixture does it, instead of hanging the run. A test of the shutdown itself bounds its own call.
+    /// </summary>
+    public static async Task DisposeBoundedAsync(this AlMcpProxy proxy)
+    {
+        // On the pool, so that one that blocks its caller fails here as well.
+        var disposal = Task.Run(() => proxy.DisposeAsync().AsTask());
+        if (await Task.WhenAny(disposal, Task.Delay(HangGuard)) != disposal)
+            throw new TimeoutException($"Disposing the almcp proxy did not end within {HangGuard.TotalSeconds}s.");
+
+        await disposal;
+    }
+}
 
 /// <summary>
 /// Records formatted log lines so a test can assert the reconnect path was taken. Ten lines beats

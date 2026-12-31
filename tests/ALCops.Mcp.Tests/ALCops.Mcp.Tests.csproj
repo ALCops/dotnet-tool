@@ -82,5 +82,6 @@
     <ItemGroup>
         <None Include="Fixtures/**/*" CopyToOutputDirectory="PreserveNewest" LinkBase="Fixtures" />
         <None Update="Spikes/EditHost/edit-host.cjs" CopyToOutputDirectory="PreserveNewest" />
+        <None Update="FakeAlMcp/fake-almcp.cjs" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
 </Project>
