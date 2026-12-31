@@ -25,7 +25,7 @@ on:
         description: "The lowest stable BC DevTools version (the compile floor)"
         value: ${{ jobs.setup.outputs.lowest-version }}
       required-result:
-        description: "success when the required legs passed, failure when not, empty when nothing was built. Callers gate on this and not on the workflow's result, which an informational job without a runner turns into 'abandoned'"
+        description: "success when the required legs passed, failure when not, empty when nothing was built. With publish-report any failed test, informational legs included, makes it failure. Callers gate on this and not on the workflow's result, which an informational job without a runner turns into 'abandoned'"
         value: ${{ jobs.verdict.outputs.result }}
   workflow_dispatch:
 
@@ -272,7 +272,8 @@ jobs:
           fail-on-empty: true
 
   # What a caller gates on (the required-result output). The macOS leg and the version matrix
-  # are informational: their results are printed and not judged.
+  # are informational: their results are printed and not judged. With publish-report, though,
+  # the report job fails on any failed test, informational legs included, and so does this one.
   verdict:
     runs-on: ubuntu-latest
     name: Required legs
