@@ -24,7 +24,8 @@ public sealed class EngineBoundaryTests
         ["ALCops.Mcp.Services.AlMcpProxy"] =
             "Is the MCP client of the almcp child process. WP05 leaves it with the host, WP08 removes it.",
         ["ALCops.Mcp.Services.CompileDiagnosticsParser"] =
-            "Parses the CallToolResult of almcp's al_compile. WP05 leaves it with the host, WP08 removes it.",
+            "Only Parse(CallToolResult) references the SDK. WP05 moves that overload to the host, WP07 removes the " +
+            "almcp parsing, the rest stays in the engine.",
         ["ALCops.Mcp.Services.ToolErrors"] =
             "Builds the CallToolResult of a failed call. WP05 moves it to the host, where it translates engine errors.",
         ["ALCops.Mcp.Services.ToolResults"] =

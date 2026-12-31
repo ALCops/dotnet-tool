@@ -48,6 +48,29 @@ internal static class MethodBodyProbe
     public static object Create() => new CallToolResult();
 }
 
+/// <summary>The type is only in the signature of the local: the field belongs to another type.</summary>
+internal static class LocalProbe
+{
+    public static void Run()
+    {
+        var value = FieldProbe.Value;
+        Console.WriteLine(value);
+        Console.WriteLine(value);
+    }
+}
+
+internal static class GenericTypeProbe
+{
+    public static object Create() => new List<CallToolResult>();
+}
+
+internal static class MethodConstraintProbe
+{
+    public static void Run<T>() where T : McpServerTool
+    {
+    }
+}
+
 internal static class GenericCallProbe
 {
     public static object Create() => Array.Empty<CallToolResult>();
