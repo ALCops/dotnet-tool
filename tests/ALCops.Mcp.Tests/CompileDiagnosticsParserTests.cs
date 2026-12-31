@@ -1,5 +1,4 @@
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using ALCops.Mcp.Models;
 using ALCops.Mcp.Services;
 using ModelContextProtocol.Protocol;
@@ -170,7 +169,7 @@ public sealed class CompileDiagnosticsParserTests
 
         var result = new CallToolResult
         {
-            StructuredContent = JsonNode.Parse(structuredJson),
+            StructuredContent = JsonElement.Parse(structuredJson),
             Content = [new TextContentBlock { Text = textJson }],
         };
 

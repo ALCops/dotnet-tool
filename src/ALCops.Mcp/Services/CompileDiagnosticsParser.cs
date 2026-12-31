@@ -1,5 +1,4 @@
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using ALCops.Mcp.Models;
 using ModelContextProtocol.Protocol;
@@ -25,8 +24,8 @@ public static partial class CompileDiagnosticsParser
 
     public static (IReadOnlyList<RawCompileDiagnostic> Diagnostics, string? Message, bool Succeeded) Parse(CallToolResult result)
     {
-        if (result.StructuredContent is JsonNode structured)
-            return Parse(structured.ToJsonString());
+        if (result.StructuredContent is JsonElement structured)
+            return Parse(structured.GetRawText());
 
         foreach (var block in result.Content.OfType<TextContentBlock>())
         {

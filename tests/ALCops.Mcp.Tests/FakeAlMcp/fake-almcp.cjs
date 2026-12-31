@@ -39,6 +39,13 @@ const server = http.createServer((request, response) => {
             return;
         }
 
+        // The MCP client asks this first. almcp does not know that method and answers 400, after which the
+        // client falls back to initialize.
+        if (method === 'server/discover') {
+            response.writeHead(400).end();
+            return;
+        }
+
         const result = method === 'initialize'
             ? { protocolVersion: params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'fake-almcp', version: '1.0' } }
             : { tools: [] };
