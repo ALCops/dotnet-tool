@@ -25,6 +25,8 @@
 
     <ItemGroup>
         <ProjectReference Include="../../src/ALCops.Mcp/ALCops.Mcp.csproj" />
+        <!-- Not a reference of the tests: OwnAssembliesTests loads it into the built tool. -->
+        <ProjectReference Include="../ALCops.Mcp.LoadProbe/ALCops.Mcp.LoadProbe.csproj" ReferenceOutputAssembly="false" OutputItemType="LoadProbeAssembly" />
     </ItemGroup>
 
     <ItemGroup>
@@ -80,4 +82,22 @@
         <None Update="Spikes/EditHost/edit-host.cjs" CopyToOutputDirectory="PreserveNewest" />
         <None Update="FakeAlMcp/fake-almcp.cjs" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
+
+    <!-- OwnAssembliesTests runs the tool as it is built, without the Nav DLLs that this output folder has. The copy
+         travels with the test build, because the CI version matrix has no sources. Copied from scratch, so a DLL the
+         tool no longer ships does not stay behind; publish/ is what an earlier `dotnet pack` left. -->
+    <Target Name="CopyBuiltTool" AfterTargets="CopyFilesToOutputDirectory">
+        <MSBuild Projects="../../src/ALCops.Mcp/ALCops.Mcp.csproj" Targets="GetTargetPath">
+            <Output TaskParameter="TargetOutputs" ItemName="BuiltTool" />
+        </MSBuild>
+        <PropertyGroup>
+            <BuiltToolDir>@(BuiltTool->'%(RootDir)%(Directory)')</BuiltToolDir>
+        </PropertyGroup>
+        <ItemGroup>
+            <BuiltToolFile Include="$(BuiltToolDir)**/*" Exclude="$(BuiltToolDir)publish/**" />
+        </ItemGroup>
+        <RemoveDir Directories="$(OutDir)built-tool;$(OutDir)load-probe" />
+        <Copy SourceFiles="@(BuiltToolFile)" DestinationFiles="@(BuiltToolFile->'$(OutDir)built-tool/%(RecursiveDir)%(Filename)%(Extension)')" />
+        <Copy SourceFiles="@(LoadProbeAssembly)" DestinationFolder="$(OutDir)load-probe" />
+    </Target>
 </Project>
