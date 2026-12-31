@@ -66,6 +66,27 @@ public sealed class StandardOutputGuardTests
         Assert.Contains(StandardOutputGuard.Prefix + "unfinished", run.StandardError, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// On Linux and macOS every write to stderr takes the lock of <see cref="Console.Out"/>, also one that already
+    /// holds the lock of <see cref="Console.Error"/>. So a write to <see cref="Console.Out"/> that waits for the lock
+    /// of <see cref="Console.Error"/> is a deadlock there. The order of the lines shows that wait on Windows too.
+    /// </summary>
+    [AlMcpFact]
+    public async Task BuiltTool_LineWhileAnotherThreadHoldsStderr_DoesNotWaitForIt()
+    {
+        var run = await BuiltTool.RunAsync(AlMcpFixture.BcToolsPath!, [], new Dictionary<string, string>
+        {
+            ["DOTNET_STARTUP_HOOKS"] = BuiltTool.LoadProbe,
+            ["ALCOPS_LOADPROBE_LOCK_STDERR"] = "1",
+        });
+
+        BuiltTool.AssertOnlyProtocolOnStdout(run);
+        var written = run.StandardError.Split('\n', StringSplitOptions.TrimEntries)
+            .Where(line => line.EndsWith("ALCOPS-LOADPROBE-OUT", StringComparison.Ordinal)
+                || line.EndsWith("ALCOPS-LOADPROBE-ERROR", StringComparison.Ordinal));
+        Assert.Equal([StandardOutputGuard.Prefix + "ALCOPS-LOADPROBE-OUT", "ALCOPS-LOADPROBE-ERROR"], written);
+    }
+
     [Fact]
     public void Write_PutsThePrefixBeforeEveryLine()
     {
@@ -97,6 +118,17 @@ public sealed class StandardOutputGuardTests
         Assert.Equal("stdout> unfinished\n", stderr.ToString());
     }
 
+    [Fact]
+    public void Write_TargetIsClosed_DoesNotThrow()
+    {
+        using var stderr = new StreamWriter(new ClosedStream()) { AutoFlush = true };
+        using var guard = new StandardOutputGuard(stderr);
+
+        guard.WriteLine("line");
+        guard.Write("unfinished");
+        guard.Flush();
+    }
+
     /// <summary>
     /// Clears the signature of the local header of <c>SymbolReference.json</c>, which is 30 bytes before the name.
     /// The first occurrence of the name is that header, the second one the ZIP's directory, which stays intact.
@@ -108,5 +140,12 @@ public sealed class StandardOutputGuardTests
         Assert.True(signature.Span.SequenceEqual("PK\u0003\u0004"u8), $"{package} is not laid out as expected.");
         signature.Span.Clear();
         await File.WriteAllBytesAsync(package, bytes);
+    }
+
+    private sealed class ClosedStream : MemoryStream
+    {
+        public override void Write(byte[] buffer, int offset, int count) => throw new IOException("closed");
+
+        public override void Write(ReadOnlySpan<byte> buffer) => throw new IOException("closed");
     }
 }
