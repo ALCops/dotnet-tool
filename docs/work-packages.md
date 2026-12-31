@@ -84,7 +84,7 @@ WP08, WP09, WP10, WP11 -> WP12 packaging and documentation (spike c)
 
 - **Goal:** the engine is a library that every host shares.
 - **Inputs:** D2, D23.
-- **Deliverables:** the projects `ALCops.Engine` and `ALCops`; the operations moved out of `Tools/`; `ToolErrors` translating engine errors into MCP results; the engine's types internal, with `InternalsVisibleTo` for the host and the tests; a test that the engine doesn't reference the MCP SDK.
+- **Deliverables:** the projects `ALCops.Engine` and `ALCops`; the operations moved out of `Tools/`; `ToolErrors` translating engine errors into MCP results; the engine's types internal, with `InternalsVisibleTo` for the host and the tests; a test that the engine doesn't reference the MCP SDK: `EngineBoundaryTests` exists since WP02 with a list of known violations (`KnownViolations`), which this work package empties by moving those types to the host, and then tightens to the project references of `ALCops.Engine`.
 - **Acceptance:** no behaviour change; all tests pass.
 - **Depends on:** WP04.
 

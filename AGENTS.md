@@ -89,6 +89,8 @@ It is deliberately **thin**: Microsoft's `almcp` already compiles, runs diagnost
   - `GuardedFileWriter` — atomic, encoding-preserving `.al` writes; the only code that writes `.al` files. Used by `apply_fix` (`WriteIfUnchangedAsync` for one file, `WriteAllIfUnchangedAsync(allOrNothing: true)` for a fix that edits several) and `apply_fix_all` (`WriteAllIfUnchangedAsync`, with `allOrNothing: true` when a change is a side edit). Its internal `Action<string,string>` constructor is a test seam for injecting move failures.
 - **Models/** — record types for tool return values, serialized with `JsonDefaults.Options` (camelCase, not indented).
 
+`Services/` and `Models/` are the future engine: no new type in them may reference the MCP SDK or System.CommandLine, method bodies included. `tests/.../Architecture/EngineBoundaryTests.cs` enforces it, with a list of the known violations that WP05 empties.
+
 ### Analyzers are never bundled; ALCops' own analyzers are provisioned at runtime
 
 Shipping pinned cop DLLs beside whatever `Nav.CodeAnalysis` the user installed is what caused `AD0001` / `MissingMethodException` (issue #10). Microsoft cops and third-party analyzers come solely from the project's own config and the DevTools directory. `ALCops.Analyzers` is referenced by the **test project only**, so the fixtures have real cops with real code fixes to exercise; it must never move back to `src`.
