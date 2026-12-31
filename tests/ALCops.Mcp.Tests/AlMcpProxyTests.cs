@@ -4,6 +4,7 @@ using System.Text.Json;
 using ALCops.Mcp.Services;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using ModelContextProtocol.Protocol;
 using Xunit;
 
 namespace ALCops.Mcp.Tests;
@@ -85,30 +86,55 @@ public sealed class AlMcpProxyTests(AlMcpFixture fixture) : IDisposable
     [AlMcpFact]
     public async Task ForwardAsync_SessionEvicted_ReconnectsAndRetries()
     {
+        var sessionId = await EvictSessionAsync();
+
+        // Normally the call is the first to notice, through a 404. On a slow machine the client may be first.
+        await AssertNextCallReconnectsAsync(sessionId, "session expired; reconnecting");
+    }
+
+    [AlMcpFact]
+    public async Task ForwardAsync_ClientNoticedTheEviction_ReconnectsBeforeTheCall()
+    {
+        var client = fixture.Proxy.CurrentClient;
+        Assert.NotNull(client);
+        var sessionId = await EvictSessionAsync();
+
+        // The client's background GET stream ends with the session, reconnects after a second and gets the 404.
+        // The client is closed from then on, and a call on it throws a cancellation instead of a 404.
+        await client.Completion.WaitAsync(Cts.Token);
+
+        await AssertNextCallReconnectsAsync(sessionId, "session expired; reconnecting before");
+    }
+
+    /// <summary>
+    /// Deletes the session out of band, which is what idle eviction looks like from our side: the next
+    /// request with this Mcp-Session-Id gets a 404. Returns the id of the deleted session.
+    /// </summary>
+    private async Task<string> EvictSessionAsync()
+    {
         var sessionId = fixture.Proxy.CurrentSessionId;
         Assert.NotNull(sessionId);
-
         fixture.Logger.Lines.Clear();
 
-        // Deleting the session out of band is exactly what idle eviction looks like from our side:
-        // the next POST with this Mcp-Session-Id gets a 404.
-        using (var http = new HttpClient())
-        {
-            using var request = new HttpRequestMessage(HttpMethod.Delete, $"http://localhost:{fixture.Proxy.Port}/");
-            request.Headers.Add("Mcp-Session-Id", sessionId);
-            var response = await http.SendAsync(request, Cts.Token);
-            Assert.True(response.IsSuccessStatusCode, $"DELETE returned {(int)response.StatusCode}");
-        }
+        using var http = new HttpClient();
+        using var request = new HttpRequestMessage(HttpMethod.Delete, $"http://localhost:{fixture.Proxy.Port}/");
+        request.Headers.Add("Mcp-Session-Id", sessionId);
+        using var response = await http.SendAsync(request, Cts.Token);
+        Assert.True(response.IsSuccessStatusCode, $"DELETE returned {(int)response.StatusCode}");
+        return sessionId;
+    }
 
+    private async Task AssertNextCallReconnectsAsync(string evictedSessionId, string expectedLog)
+    {
         var result = await fixture.Proxy.ForwardAsync(
             DiagnosticsTool,
             Args(new { projectPath = fixture.ProjectDir }),
             Cts.Token);
 
-        Assert.NotEqual(true, result.IsError);
-        Assert.NotEqual(sessionId, fixture.Proxy.CurrentSessionId);
+        Assert.False(result.IsError is true, string.Join('\n', result.Content.OfType<TextContentBlock>().Select(c => c.Text)));
+        Assert.NotEqual(evictedSessionId, fixture.Proxy.CurrentSessionId);
         Assert.NotNull(fixture.Proxy.CurrentSessionId);
-        Assert.Single(fixture.Logger.Lines, l => l.Contains("session expired; reconnecting"));
+        Assert.Single(fixture.Logger.Lines, l => l.Contains(expectedLog));
     }
 }
 

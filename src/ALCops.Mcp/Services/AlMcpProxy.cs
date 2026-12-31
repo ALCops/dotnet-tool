@@ -50,6 +50,9 @@ public sealed class AlMcpProxy : IAsyncDisposable
     /// <summary>The current almcp session id, for tests that need to end the session out of band.</summary>
     internal string? CurrentSessionId => _client?.SessionId;
 
+    /// <summary>The current client, for tests that need to know when it has noticed the end of its session.</summary>
+    internal McpClient? CurrentClient => _client;
+
     internal int Port => _port;
 
     /// <summary>How long a shutdown waits for almcp to end its session, and again for it to be gone after the kill.</summary>
@@ -211,6 +214,15 @@ public sealed class AlMcpProxy : IAsyncDisposable
         try
         {
             client = await GetOrCreateClientAsync(cancellationToken);
+
+            // The client can notice an evicted session before we do: its background GET stream gets the 404
+            // and closes the client, after which every call on it is cancelled. Nothing has been sent yet,
+            // so a fresh session is safe for every tool. A call in flight at that moment is not retried.
+            if (client.Completion.IsCompleted)
+            {
+                _logger.LogInformation("almcp session expired; reconnecting before calling '{Tool}'", toolName);
+                client = await ReplaceClientAsync(client, cancellationToken);
+            }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
