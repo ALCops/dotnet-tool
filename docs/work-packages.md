@@ -75,7 +75,7 @@ WP08, WP09, WP10, WP11 -> WP12 packaging and documentation (spike c)
 ## WP04. Build parity
 
 - **Goal:** the tool's compilation matches the real build.
-- **Inputs:** D12, D24, F7, F12, F13, F15, F21, spikes a and f.
+- **Inputs:** D12, D24, D28, F7, F12, F13, F15, F21, spikes a and f.
 - **Deliverables:** [spike a](reference/spikes/a-missing-dependency-symbols.md)'s tests kept as regression tests, with the `Today_*` tests in `tests/ALCops.Mcp.Tests/Spikes/DependencySymbolsSpikeTests.cs` flipped to the parity outcome their messages state; one workspace for all projects on `FileBasedWorkspace`; references, compiler and parse options (`target` included), InternalsVisibleTo and probing paths from app.json; project references between loaded projects, made by one operation that runs after every add, at startup and at runtime, because the workspace never does it itself ([spike f](reference/spikes/f-late-added-project.md)): a symbol reference that a loaded project satisfies, by app ID and version, becomes a project reference; an error on a dependency cycle and a report of duplicate app IDs, both checked from app.json before a project enters the workspace; spike f's tests in `tests/ALCops.Mcp.Tests/Spikes/LateAddedProjectSpikeTests.cs` kept as regression tests of the workspace; a reload when app.json, the package cache or the config changes; the fixture and symbol strategy for the parity tests decided at the start (open question 3).
 - **Acceptance:** the regression tests pass; a fixture of two apps, one depending on the other, compiles without missing symbols, in either order of loading; a CI job compares the diagnostics with `al compile` on the fixtures.
 - **Depends on:** WP03, spikes a and f.

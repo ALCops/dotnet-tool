@@ -53,3 +53,4 @@ D1, D10 and D13 to D18 were taken on 2026-12-19, in the design discussion about 
 | [D25](0025-exit-codes-0-to-4-and-the-compilers-text-format.md) | Exit codes 0 to 4, and the compiler's text format | Accepted | 2026-12-30 |
 | [D26](0026-analyze-takes-files-and-returns-one-document-for-all-projects.md) | `analyze` takes files and returns one document for all projects | Accepted | 2026-12-30 |
 | [D27](0027-al-style-option-names-and-one-name-per-concept.md) | `al`-style option names, and one name per concept | Accepted | 2026-12-30 |
+| [D28](0028-parity-fixtures-declare-dependencies-and-ci-downloads-symbols.md) | The parity fixtures declare their dependencies, and CI downloads the symbols | Proposed | 2026-12-31 |
