@@ -14,8 +14,10 @@
              (compiler, .NET analyzers, Roslynator, xunit.analyzers) fails the build. CodeAnalysisTreatWarningsAsErrors
              below covers only the CA rules. -->
         <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-        <!-- A newly published advisory for a pinned package must not turn an unrelated pull request red. -->
-        <WarningsNotAsErrors>$(WarningsNotAsErrors);NU1901;NU1902;NU1903;NU1904</WarningsNotAsErrors>
+        <!-- NuGet audit stays a warning. NU1901 to NU1904: a newly published advisory for a pinned package must not
+             turn an unrelated pull request red. NU1900 and NU1905: the availability of the vulnerability data (an
+             offline restore, an outage, an audit source without that data) must not fail a build. -->
+        <WarningsNotAsErrors>$(WarningsNotAsErrors);NU1900;NU1901;NU1902;NU1903;NU1904;NU1905</WarningsNotAsErrors>
     </PropertyGroup>
 
     <!-- Static analysis: every analyzer warning is an error. Exceptions (suppressions) live in .editorconfig, never here. -->
