@@ -221,7 +221,23 @@ jobs:
           echo "BCDEVTOOLS_DLLS=$TEMP_DIR/bcdevtools" >> "$GITHUB_ENV"
           echo "Downloading BC DevTools v${VERSION}..."
           mkdir -p "$TEMP_DIR/bcdevtools"
-          curl -sL "https://api.nuget.org/v3-flatcontainer/${PACKAGE}/${VERSION}/${PACKAGE}.${VERSION}.nupkg" -o "$TEMP_DIR/bcdevtools.nupkg"
+          URL="https://api.nuget.org/v3-flatcontainer/${PACKAGE}/${VERSION}/${PACKAGE}.${VERSION}.nupkg"
+          # These legs are required, so a transient failure must not turn a pull request red.
+          # --retry-all-errors because --retry alone does not cover an HTTP/2 stream error
+          # (curl exit 16, issue #72).
+          CURL_EXIT=0
+          HTTP_STATUS=$(curl --fail --silent --show-error --location \
+            --retry 5 --retry-all-errors --retry-delay 2 --retry-max-time 120 \
+            --write-out '%{http_code}' -o "$TEMP_DIR/bcdevtools.nupkg" "$URL") || CURL_EXIT=$?
+          if [ "$CURL_EXIT" -ne 0 ]; then
+            echo "::error::Download of $URL failed (curl exit $CURL_EXIT, HTTP status $HTTP_STATUS)"
+            exit 1
+          fi
+          # Reading the zip directory is enough to tell a package from an error page or a partial file.
+          if ! 7z l -tzip "$TEMP_DIR/bcdevtools.nupkg" > /dev/null; then
+            echo "::error::$URL did not return a valid zip ($(wc -c < "$TEMP_DIR/bcdevtools.nupkg") bytes, HTTP status $HTTP_STATUS)"
+            exit 1
+          fi
           # 7z and not unzip, which the Windows runner does not have. A folder this version does not
           # have is no error for 7z (nothing to extract); a broken package stops the step.
           # Flat extraction for the three DLLs hot-swapped into the test binary.
