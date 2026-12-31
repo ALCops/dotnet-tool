@@ -88,8 +88,9 @@ jobs:
   # The one status check the ruleset on main requires. build-and-test is skipped when no
   # code changed, on a same-repository release merge-back and for drafts; a failed "changes"
   # job also skips it, which is why its own result is evaluated here. When it ran, the
-  # required-result output decides and not the job's result: an informational job that never
-  # got a runner makes that result "abandoned" (issue #55). A missing output is red.
+  # conclusion of its "Required legs" job decides, read through the API. The result of
+  # build-and-test does not: an informational job that never got a runner makes it
+  # "abandoned", and GitHub then passes no outputs on either (issue #55).
   # A draft is not built, so its check gets another name: a green "CI result" on the same
   # commit would let the pull request merge between "ready for review" and the start of the
   # run that builds it.
@@ -105,9 +106,24 @@ jobs:
           CHANGES: ${{ needs.changes.result }}
           CODE: ${{ needs.changes.outputs.code }}
           BUILD: ${{ needs.build-and-test.result }}
-          REQUIRED: ${{ needs.build-and-test.outputs.required-result }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          # A contract between two files: the job "build-and-test" above, and the name of the
+          # job "verdict" in build-test.yml. Rename them together; a name not found is red.
+          REQUIRED_JOB: build-and-test / Required legs
         run: |
           echo "changes: $CHANGES (code: $CODE)"
-          echo "build-and-test: $BUILD (required legs: ${REQUIRED:-no result})"
+          echo "build-and-test: $BUILD"
           [ "$CHANGES" = "success" ] || exit 1
-          [ "$BUILD" = "skipped" ] || [ "$REQUIRED" = "success" ]
+          if [ "$BUILD" = "skipped" ]; then
+            echo "Nothing had to be built."
+            exit 0
+          fi
+
+          # A failed call stops the step here (bash -e), so it is red as well.
+          required=$(gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100" \
+            --paginate --jq '.jobs[] | select(.name == env.REQUIRED_JOB) | .conclusion // "no conclusion"')
+          echo "$REQUIRED_JOB: ${required:-job not found}"
+          [ "$required" = "success" ]
