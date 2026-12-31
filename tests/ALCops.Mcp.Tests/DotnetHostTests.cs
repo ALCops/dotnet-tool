@@ -11,7 +11,7 @@ public sealed class DotnetHostTests : IDisposable
     private static readonly string ExeName =
         RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ? "dotnet.exe" : "dotnet";
 
-    public void Dispose()
+      public void Dispose()
     {
         if (Directory.Exists(_root))
             Directory.Delete(_root, recursive: true);
