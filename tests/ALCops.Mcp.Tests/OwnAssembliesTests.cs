@@ -115,9 +115,10 @@ public sealed class OwnAssembliesTests(ITestOutputHelper output)
             await ExchangeAsync();
             await process.WaitForExitAsync(cancellation.Token);
         }
-        catch (Exception ex) when (ex is IOException or OperationCanceledException)
+        catch (Exception ex) when (ex is IOException or OperationCanceledException or JsonException)
         {
-            // The tool is gone or hangs. The assertions below say so, with what it wrote to stderr.
+            // The tool is gone, hangs, or wrote something other than JSON to stdout. The assertions below fail
+            // then, with what it wrote to stderr.
         }
         finally
         {

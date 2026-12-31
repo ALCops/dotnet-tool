@@ -85,18 +85,22 @@
 
     <!-- OwnAssembliesTests runs the tool as it is built, without the Nav DLLs that this output folder has. The copy
          travels with the test build, because the CI version matrix has no sources. Copied from scratch, so a DLL the
-         tool no longer ships does not stay behind; publish/ is what an earlier `dotnet pack` left. -->
+         tool no longer ships does not stay behind; publish/ is what an earlier `dotnet pack` left. With one output folder
+         for both projects (`dotnet build -o`) there is no folder with only the tool, so nothing is copied and the test
+         fails, saying that the copy is missing. -->
     <Target Name="CopyBuiltTool" AfterTargets="CopyFilesToOutputDirectory">
         <MSBuild Projects="../../src/ALCops.Mcp/ALCops.Mcp.csproj" Targets="GetTargetPath">
             <Output TaskParameter="TargetOutputs" ItemName="BuiltTool" />
         </MSBuild>
         <PropertyGroup>
             <BuiltToolDir>@(BuiltTool->'%(RootDir)%(Directory)')</BuiltToolDir>
+            <HasBuiltToolDir Condition="'$([MSBuild]::NormalizeDirectory($(BuiltToolDir)))' != '$([MSBuild]::NormalizeDirectory($(TargetDir)))'">true</HasBuiltToolDir>
         </PropertyGroup>
-        <ItemGroup>
+        <ItemGroup Condition="'$(HasBuiltToolDir)' == 'true'">
             <BuiltToolFile Include="$(BuiltToolDir)**/*" Exclude="$(BuiltToolDir)publish/**" />
         </ItemGroup>
-        <RemoveDir Directories="$(OutDir)built-tool;$(OutDir)load-probe" />
+        <RemoveDir Directories="$(OutDir)load-probe" />
+        <RemoveDir Directories="$(OutDir)built-tool" Condition="'$(HasBuiltToolDir)' == 'true'" />
         <Copy SourceFiles="@(BuiltToolFile)" DestinationFiles="@(BuiltToolFile->'$(OutDir)built-tool/%(RecursiveDir)%(Filename)%(Extension)')" />
         <Copy SourceFiles="@(LoadProbeAssembly)" DestinationFolder="$(OutDir)load-probe" />
     </Target>
