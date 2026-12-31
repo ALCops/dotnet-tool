@@ -10,9 +10,10 @@ using Xunit;
 namespace ALCops.Mcp.Tests.Contracts;
 
 /// <summary>
-/// Pins the answer to <c>tools/list</c> as a client receives it: every name, title, description, schema and
-/// annotation, and the order. <see cref="ToolContractTests"/> looks at the registered tools; what the SDK adds
-/// or reorders on the way out only shows here.
+/// Pins the native tools' <c>tools/list</c> answer (<c>--no-proxy</c>): every name, title, description, schema
+/// and annotation, and the order. The proxied <c>al_*</c> tools are not pinned (WP08 removes them).
+/// <see cref="ToolContractTests"/> looks at the registered tools; what the SDK adds or reorders on the way out
+/// only shows here.
 ///
 /// <para>The server runs in-process on the SDK's stream transport, not as a child process. That is the class
 /// the stdio transport derives from, so the framing, the serialization and the request handlers are the ones a

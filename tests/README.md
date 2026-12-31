@@ -8,7 +8,7 @@ The tool's public contracts ([D23](../docs/adr/0023-five-public-contracts-under-
 
 | Snapshot | Pins |
 |---|---|
-| `Contracts/ToolsListWireTests.ToolsList.verified.txt` | The answer to `tools/list` as a client receives it: names, titles, descriptions, input schemas, annotations and the order |
+| `Contracts/ToolsListWireTests.ToolsList.verified.txt` | The native tools' `tools/list` answer (`--no-proxy`): names, titles, descriptions, input schemas, annotations and the order. The proxied `al_*` tools are not pinned (WP08 removes them) |
 
 ### When a snapshot test fails
 
