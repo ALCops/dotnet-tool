@@ -246,7 +246,9 @@ public sealed class AlMcpCollection : ICollectionFixture<AlMcpFixture>;
 /// Records formatted log lines so a test can assert the reconnect path was taken. Ten lines beats
 /// taking a dependency on Microsoft.Extensions.Logging.Testing for one assertion.
 /// </summary>
-public sealed class CapturingLogger : ILogger<AlMcpProxy>
+public sealed class CapturingLogger : CapturingLogger<AlMcpProxy>;
+
+public class CapturingLogger<T> : ILogger<T>
 {
     public ConcurrentQueue<string> Lines { get; } = new();
 
