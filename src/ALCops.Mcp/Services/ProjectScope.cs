@@ -111,5 +111,9 @@ internal static class ProjectScope
         }
     }
 
-    private static string Normalize(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+    /// <summary>
+    /// The one spelling of a project folder that the tool compares and keys on: absolute, and without a
+    /// trailing separator, which <see cref="Path.GetFullPath(string)"/> keeps.
+    /// </summary>
+    internal static string Normalize(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
 }

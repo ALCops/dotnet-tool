@@ -119,6 +119,37 @@ public sealed class AlMcpProxyStartupTests : IDisposable
     }
 
     /// <summary>
+    /// The project's <c>al.assemblyProbingPaths</c> reach almcp, which resolves the relative entry against
+    /// the project: it finds the .NET type, as the tool's own compilation does
+    /// (<see cref="AlProjectWorkspaceTests.AssemblyProbingPaths_ResolveADotNetType"/>).
+    /// </summary>
+    [AlMcpFact]
+    public async Task AssemblyProbingPaths_ReachAlmcp()
+    {
+        var projectDir = Path.Combine(Path.GetTempPath(), $"alcops-probing-test-{Guid.NewGuid():N}");
+        TestAnalyzers.CopyDirectory(TestAnalyzers.GetFixturePath("DotNetProject"), projectDir);
+        AlProjectWorkspaceTests.CreateProbingFolder(projectDir);
+        AlProjectWorkspaceTests.WriteSettings(projectDir, """{ "al.assemblyProbingPaths": ["./probing"] }""");
+        var proxy = AlMcpFixture.CreateProxy(new CapturingLogger(), [projectDir]);
+
+        try
+        {
+            await proxy.StartAsync(Cts.Token);
+
+            var result = await proxy.ForwardAsync(
+                "al_compile", Args(new { options = new { onlyErrors = false } }), Cts.Token);
+
+            Assert.NotEqual(true, result.IsError);
+            Assert.DoesNotContain(CompileDiagnosticsParser.Parse(result).Diagnostics, d => d.Severity == "Error");
+        }
+        finally
+        {
+            await proxy.DisposeBoundedAsync();
+            TestAnalyzers.TryDeleteDirectory(projectDir);
+        }
+    }
+
+    /// <summary>
     /// Proves that the readiness poll honours cancellation. The stop is requested while the start is
     /// held before the launch, so the poll begins with a cancelled token and must give up at once. One that
     /// ignores the token sits out almcp's boot and ends in its "answering" line, or in a failed start

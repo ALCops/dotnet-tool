@@ -83,6 +83,16 @@ public sealed class ProjectAnalyzerResolver
     /// them against a single project before handing them on.
     /// </summary>
     public static IReadOnlyList<string>? GetConfiguredPackageCachePaths(string projectPath)
+        => ReadPathsFromSettings(projectPath, "al.packageCachePath");
+
+    /// <summary>
+    /// The project's <c>al.assemblyProbingPaths</c> entries, in the same shape and with the same meaning
+    /// of a relative entry as <see cref="GetConfiguredPackageCachePaths"/>.
+    /// </summary>
+    public static IReadOnlyList<string>? GetConfiguredAssemblyProbingPaths(string projectPath)
+        => ReadPathsFromSettings(projectPath, "al.assemblyProbingPaths");
+
+    private static List<string>? ReadPathsFromSettings(string projectPath, string propertyName)
     {
         var settingsPath = Path.Combine(projectPath, ".vscode", "settings.json");
         if (!File.Exists(settingsPath))
@@ -92,7 +102,7 @@ public sealed class ProjectAnalyzerResolver
         {
             var json = File.ReadAllText(settingsPath);
             using var doc = JsonDocument.Parse(json, JsonDocOptions);
-            if (!doc.RootElement.TryGetProperty("al.packageCachePath", out var element))
+            if (!doc.RootElement.TryGetProperty(propertyName, out var element))
                 return null;
 
             var paths = element.ValueKind switch
@@ -110,7 +120,7 @@ public sealed class ProjectAnalyzerResolver
         }
         catch (Exception ex)
         {
-            Console.Error.WriteLine($"Warning: Failed to read al.packageCachePath from {settingsPath}: {ex.Message}");
+            Console.Error.WriteLine($"Warning: Failed to read {propertyName} from {settingsPath}: {ex.Message}");
             return null;
         }
     }

@@ -12,7 +12,8 @@ public sealed record WorkspaceStartupConfig(
     IReadOnlyList<string> ProjectDirectories,
     IReadOnlyList<string> AnalyzerDllPaths,
     string? RulesetPath,
-    IReadOnlyList<string>? PackageCachePaths = null)
+    IReadOnlyList<string>? PackageCachePaths = null,
+    IReadOnlyList<string>? AssemblyProbingPaths = null)
 {
     public string? PrimaryProject => ProjectDirectories.Count > 0 ? ProjectDirectories[0] : null;
 }
@@ -75,7 +76,7 @@ public sealed class WorkspaceStartupResolver
 
     /// <summary>
     /// Async: awaits the provisioner (if present) then resolves the full config including analyzers,
-    /// rulesets, and package cache paths. The result is memoized.
+    /// rulesets, package cache paths, and assembly probing paths. The result is memoized.
     /// </summary>
     public Task<WorkspaceStartupConfig> GetConfigAsync() => _fullConfig.Value;
 
@@ -129,6 +130,9 @@ public sealed class WorkspaceStartupResolver
 
         if (config.PackageCachePaths is { Count: > 0 })
             AddIfUnset("--packagecachepath", string.Join(';', config.PackageCachePaths));
+
+        if (config.AssemblyProbingPaths is { Count: > 0 })
+            AddIfUnset("--assemblyprobingpaths", string.Join(';', config.AssemblyProbingPaths));
 
         args.AddRange(userArgs);
         return [.. args];
@@ -219,7 +223,11 @@ public sealed class WorkspaceStartupResolver
         _logger.LogInformation("Package cache: {Paths}",
             packageCachePaths is null ? ".alpackages (default)" : string.Join("; ", packageCachePaths));
 
-        return new WorkspaceStartupConfig(projects, analyzerPaths, rulesetPath, packageCachePaths);
+        var assemblyProbingPaths = ProjectAnalyzerResolver.GetConfiguredAssemblyProbingPaths(primary);
+        _logger.LogInformation("Assembly probing paths: {Paths}",
+            assemblyProbingPaths is null ? "(none)" : string.Join("; ", assemblyProbingPaths));
+
+        return new WorkspaceStartupConfig(projects, analyzerPaths, rulesetPath, packageCachePaths, assemblyProbingPaths);
     }
 
     /// <summary>
