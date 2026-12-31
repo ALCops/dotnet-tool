@@ -230,7 +230,10 @@ public sealed class AlMcpFixture : IAsyncLifetime
     public async Task DisposeAsync()
     {
         if (Proxy is not null)
-            await Proxy.DisposeAsync();
+        {
+            // Bounded, so that a child that cannot be stopped fails the run instead of hanging it.
+            await Proxy.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(90));
+        }
 
         TestAnalyzers.TryDeleteDirectory(ProjectDir);
     }
