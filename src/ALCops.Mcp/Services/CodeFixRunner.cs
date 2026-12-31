@@ -296,10 +296,14 @@ public sealed class CodeFixRunner
 
         var normalizedFilePath = filePath is null ? null : Path.GetFullPath(filePath);
 
-        if (scope == FixAllScope.Document && session.GetDocument(normalizedFilePath!) is null)
+        // One snapshot for the whole pass. The solution is shared, so another call can load a project
+        // meanwhile, which would then look like a project that the fix adds.
+        var project = session.GetProject();
+
+        if (scope == FixAllScope.Document && session.GetDocument(project.Solution, normalizedFilePath!) is null)
             return NotFound(diagnosticId, FixNotFoundReason.FileNotInProject);
 
-        var diagnostics = await CollectDiagnosticsForRuleAsync(session, diagnosticId, normalizedFilePath, analyzerProvider, ct);
+        var diagnostics = await CollectDiagnosticsForRuleAsync(session, project, diagnosticId, normalizedFilePath, analyzerProvider, ct);
         if (diagnostics.IsEmpty)
             return new FixAllResult(FixAllStatus.NoDiagnosticsFound, diagnosticId, 0, null, null, [], [], []);
 
@@ -310,7 +314,7 @@ public sealed class CodeFixRunner
         {
             var actions = new List<CodeAction>();
             var context = new CodeFixContext(
-                session.GetDocument(probeDiagnostic.Location.SourceTree!.FilePath!)!,
+                session.GetDocument(project.Solution, probeDiagnostic.Location.SourceTree!.FilePath!)!,
                 probeDiagnostic.Location.SourceSpan,
                 ImmutableArray.Create(probeDiagnostic),
                 (action, _) => actions.Add(action),
@@ -339,7 +343,6 @@ public sealed class CodeFixRunner
         var chosenKey = KeyOf(choice.Action!);
         var fixTitle = choice.Action!.Title;
 
-        var project = session.GetProject();
         var diagnosticProvider = new PrecomputedDiagnosticProvider(diagnostics);
 
         Solution? changedSolution = null;
@@ -349,7 +352,7 @@ public sealed class CodeFixRunner
         {
             var context = scope == FixAllScope.Document
                 ? new FixAllContext(
-                    session.GetDocument(normalizedFilePath!)!, fixProviderInstance, scope, chosenKey,
+                    session.GetDocument(project.Solution, normalizedFilePath!)!, fixProviderInstance, scope, chosenKey,
                     [diagnosticId], diagnosticProvider, ct)
                 : new FixAllContext(
                     project, fixProviderInstance, scope, chosenKey,
@@ -378,7 +381,7 @@ public sealed class CodeFixRunner
                 if (group.Key is null)
                     continue;
 
-                var documentId = session.GetDocument(group.Key)?.Id;
+                var documentId = session.GetDocument(project.Solution, group.Key)?.Id;
                 if (documentId is null || changedSolution.GetDocument(documentId) is null)
                     continue;
 
@@ -474,12 +477,13 @@ public sealed class CodeFixRunner
     /// </summary>
     private static async Task<ImmutableArray<Diagnostic>> CollectDiagnosticsForRuleAsync(
         ProjectSession session,
+        Project project,
         string diagnosticId,
         string? filePath,
         IAnalyzerProvider provider,
         CancellationToken ct)
     {
-        var compilation = await session.GetCompilationAsync(ct);
+        var compilation = await session.Workspace.GetCompilationAsync(project, ct);
         var analyzers = provider.GetAllAnalyzers()
             .Where(a => a.SupportedDiagnostics.Any(d => d.Id == diagnosticId))
             .ToImmutableArray();
@@ -602,7 +606,7 @@ public sealed class CodeFixRunner
     {
         // Run analyzers to find diagnostics across the whole compilation
         // (some analyzers register via CompilationStartAction and don't produce per-file semantic diagnostics)
-        var compilation = await session.GetCompilationAsync(ct);
+        var compilation = await session.Workspace.GetCompilationAsync(document.Project, ct);
         var analyzers = provider.GetAllAnalyzers()
             .Where(a => a.SupportedDiagnostics.Any(d => d.Id == diagnosticId))
             .ToImmutableArray();

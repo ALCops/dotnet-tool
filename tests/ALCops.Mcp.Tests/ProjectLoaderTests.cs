@@ -3,8 +3,12 @@ using Xunit;
 
 namespace ALCops.Mcp.Tests;
 
-public class ProjectLoaderTests
+public sealed class ProjectLoaderTests : IDisposable
 {
+    private readonly AlProjectWorkspace _workspace = new();
+
+    public void Dispose() => _workspace.Dispose();
+
     private static string GetFixturePath(string name)
     {
         // Fixtures are copied to output directory via CopyToOutputDirectory
@@ -23,12 +27,12 @@ public class ProjectLoaderTests
     [Fact]
     public async Task LoadProjectAsync_WithValidProject_ReturnsProjectSession()
     {
-        // This test validates that ProjectInfo.Create() succeeds with the current BC DevTools version.
-        // It will surface MissingMethodException if the ProjectInfo.Create signature has changed (issue #1).
+        // This test validates that the workspace's manifest helpers work with the current BC DevTools version.
+        // It will surface MissingMethodException if one of their signatures has changed (issue #1).
         var loader = CreateLoader();
         var projectPath = GetFixturePath("MinimalProject");
 
-        var session = await loader.LoadProjectAsync(projectPath);
+        var session = await loader.LoadProjectAsync(_workspace, projectPath);
 
         Assert.NotNull(session);
         Assert.NotNull(session.ProjectPath);
@@ -53,7 +57,7 @@ public class ProjectLoaderTests
                 Path.Combine(project, ".vscode", "settings.json"),
                 """{ "al.packageCachePath": ["../shared-packages", "does-not-exist"] }""");
 
-            var session = await CreateLoader().LoadProjectAsync(project);
+            var session = await CreateLoader().LoadProjectAsync(_workspace, project);
 
             // Only directories that exist are handed to the workspace; the missing one is dropped.
             Assert.Equal([shared], session.GetProject().PackageCachePaths);
@@ -75,7 +79,7 @@ public class ProjectLoaderTests
             var alPackages = Path.Combine(root, ".alpackages");
             Directory.CreateDirectory(alPackages);
 
-            var session = await CreateLoader().LoadProjectAsync(root);
+            var session = await CreateLoader().LoadProjectAsync(_workspace, root);
 
             Assert.Equal([alPackages], session.GetProject().PackageCachePaths);
         }
@@ -97,7 +101,7 @@ public class ProjectLoaderTests
             Directory.CreateDirectory(tempDir);
 
             await Assert.ThrowsAsync<FileNotFoundException>(
-                () => loader.LoadProjectAsync(tempDir));
+                () => loader.LoadProjectAsync(_workspace, tempDir));
         }
         finally
         {
@@ -146,7 +150,7 @@ public class ProjectLoaderTests
             var dependencyTemp = Path.Combine(alPackages, "Dep.al.x" + GuardedFileWriter.TempSuffix);
             File.WriteAllText(dependencyTemp, "// not ours to touch");
 
-            var session = await CreateLoader().LoadProjectAsync(root);
+            var session = await CreateLoader().LoadProjectAsync(_workspace, root);
 
             Assert.False(File.Exists(stray));
             Assert.True(File.Exists(dependencyTemp));
@@ -211,7 +215,7 @@ public class ProjectLoaderTests
                 """);
 
             await Assert.ThrowsAsync<InvalidOperationException>(
-                () => loader.LoadProjectAsync(tempDir));
+                () => loader.LoadProjectAsync(_workspace, tempDir));
         }
         finally
         {
