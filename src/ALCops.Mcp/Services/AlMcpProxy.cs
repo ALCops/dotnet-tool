@@ -44,6 +44,9 @@ public sealed class AlMcpProxy : IAsyncDisposable
 
     internal int Port => _port;
 
+    /// <summary>How long a shutdown waits for almcp to end its session, and again for it to be gone after the kill.</summary>
+    internal TimeSpan ShutdownGracePeriod { get; init; } = TimeSpan.FromSeconds(5);
+
     public AlMcpProxy(
         BcToolsLocator toolsLocator,
         WorkspaceStartupResolver workspaceResolver,
@@ -94,6 +97,9 @@ public sealed class AlMcpProxy : IAsyncDisposable
 
         for (var attempt = 1; ; attempt++)
         {
+            // A shutdown may have stopped waiting for this start; a child launched now would outlive it.
+            cancellationToken.ThrowIfCancellationRequested();
+
             _port = FindFreePort();
             LaunchChild(["--port", _port.ToString(), .. resolverArgs]);
 
@@ -422,7 +428,14 @@ public sealed class AlMcpProxy : IAsyncDisposable
         return await McpClient.CreateAsync(transport, cancellationToken: cancellationToken);
     }
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync() => new(StopAsync(CancellationToken.None));
+
+    /// <summary>
+    /// Ends the session and kills the child. A child that is hard to stop must not hold up the host, so
+    /// each of the two waits ends after <see cref="ShutdownGracePeriod"/>, or at once when
+    /// <paramref name="cancellationToken"/> is cancelled; that is logged and not thrown.
+    /// </summary>
+    internal async Task StopAsync(CancellationToken cancellationToken)
     {
         // Releases anything still parked in ForwardAsync waiting for a child that is going away.
         _ready.TrySetResult(false);
@@ -430,17 +443,34 @@ public sealed class AlMcpProxy : IAsyncDisposable
         // Before the child is killed, so the session ends with a DELETE rather than by process death.
         if (_client is not null)
         {
-            await DisposeClientAsync(_client);
+            var goodbye = DisposeClientAsync(_client);
             _client = null;
+
+            await goodbye.WaitAsync(ShutdownGracePeriod, cancellationToken)
+                .ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            if (!goodbye.IsCompleted)
+                _logger.LogWarning("almcp did not end its MCP session in time; stopping it anyway.");
         }
 
         if (_childProcess is not null && !_childProcess.HasExited)
         {
-            _logger.LogInformation("Stopping almcp process (PID {Pid})", _childProcess.Id);
+            var pid = _childProcess.Id;
+            _logger.LogInformation("Stopping almcp process (PID {Pid})", pid);
             try
             {
                 _childProcess.Kill(entireProcessTree: true);
-                await _childProcess.WaitForExitAsync();
+
+                // This also waits for the end of the redirected output, which any process that inherited
+                // it keeps open. The kill misses such a process when its own parent is already gone.
+                using var grace = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                grace.CancelAfter(ShutdownGracePeriod);
+                await _childProcess.WaitForExitAsync(grace.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                _logger.LogWarning(
+                    "almcp process (PID {Pid}) was killed, but it or a process that holds its output has not ended; not waiting any longer.",
+                    pid);
             }
             catch (Exception ex)
             {
