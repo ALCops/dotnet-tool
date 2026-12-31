@@ -247,6 +247,11 @@ public sealed class CapturingLogger : ILogger<AlMcpProxy>
 {
     public ConcurrentQueue<string> Lines { get; } = new();
 
+    /// <summary>
+    /// Called with each line on the thread that logs it, so a test can hold the proxy at that line.
+    /// </summary>
+    public Action<string>? OnLine { get; set; }
+
     public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
     public bool IsEnabled(LogLevel logLevel) => true;
@@ -256,5 +261,10 @@ public sealed class CapturingLogger : ILogger<AlMcpProxy>
         EventId eventId,
         TState state,
         Exception? exception,
-        Func<TState, Exception?, string> formatter) => Lines.Enqueue(formatter(state, exception));
+        Func<TState, Exception?, string> formatter)
+    {
+        var line = formatter(state, exception);
+        Lines.Enqueue(line);
+        OnLine?.Invoke(line);
+    }
 }

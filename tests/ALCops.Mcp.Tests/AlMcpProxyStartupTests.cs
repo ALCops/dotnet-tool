@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO.Pipelines;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using ALCops.Mcp.Services;
@@ -22,6 +23,16 @@ namespace ALCops.Mcp.Tests;
 public sealed class AlMcpProxyStartupTests : IDisposable
 {
     private const string DiagnosticsTool = "al_getdiagnostics";
+    private const string ToolListChanged = "notifications/tools/list_changed";
+
+    // The start logs these just before it launches the child, and once the child answers but before
+    // Ready completes.
+    private const string LaunchingLine = "Starting almcp on port";
+    private const string AnsweringLine = "almcp server ready on port";
+
+    // Only bounds a stop that hangs (StopAsync does not observe its token); killing a child takes far
+    // less on any runner.
+    private static readonly TimeSpan HangGuard = TimeSpan.FromSeconds(90);
 
     private CancellationTokenSource Cts { get; } = new(TimeSpan.FromSeconds(90));
 
@@ -33,29 +44,48 @@ public sealed class AlMcpProxyStartupTests : IDisposable
     private static AlMcpProxyStartup NewStartup(AlMcpProxy proxy) =>
         new(proxy, NullLogger<AlMcpProxyStartup>.Instance);
 
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_childProcess")]
+    private static extern ref Process? ChildProcessOf(AlMcpProxy proxy);
+
+    /// <summary>
+    /// Parks the background start when it logs <paramref name="line"/>, until <paramref name="gate"/>
+    /// is set: the test decides what happens first, not the speed of the runner.
+    /// </summary>
+    private void HoldStartAt(CapturingLogger logger, string line, ManualResetEventSlim gate) =>
+        logger.OnLine = logged =>
+        {
+            if (logged.StartsWith(line, StringComparison.Ordinal))
+                gate.Wait(Cts.Token);
+        };
+
     [AlMcpFact]
     public async Task StartAsync_ReturnsBeforeAlmcpIsReady()
     {
-        var proxy = AlMcpFixture.CreateProxy(new CapturingLogger(), out var projectDir);
+        var logger = new CapturingLogger();
+        var proxy = AlMcpFixture.CreateProxy(logger, out var projectDir);
         var startup = NewStartup(proxy);
+
+        using var launch = new ManualResetEventSlim();
+        HoldStartAt(logger, LaunchingLine, launch);
 
         try
         {
-            var elapsed = Stopwatch.GetTimestamp();
-            await startup.StartAsync(Cts.Token);
-            var returned = Stopwatch.GetElapsedTime(elapsed);
-
-            // No child process can have launched Kestrel and served a tool list in this window.
-            Assert.True(returned < TimeSpan.FromSeconds(2), $"StartAsync took {returned}");
+            // The child is not launched until the gate opens, so a StartAsync that waits for it never
+            // returns. On the pool, so one that blocks its caller fails here as well.
+            await Task.Run(() => startup.StartAsync(Cts.Token), Cts.Token).WaitAsync(Cts.Token);
             Assert.False(proxy.Ready.IsCompleted);
 
-            Assert.True(await proxy.Ready.WaitAsync(TimeSpan.FromSeconds(60)));
+            launch.Set();
+
+            Assert.True(await proxy.Ready.WaitAsync(Cts.Token));
             Assert.True(proxy.IsReady);
             Assert.NotEmpty(proxy.GetCachedTools());
+            Assert.Contains(logger.Lines, l => l.StartsWith(LaunchingLine, StringComparison.Ordinal));
         }
         finally
         {
-            await startup.StopAsync(Cts.Token);
+            launch.Set();
+            await startup.StopAsync(Cts.Token).WaitAsync(HangGuard);
             TestAnalyzers.TryDeleteDirectory(projectDir);
         }
     }
@@ -81,7 +111,7 @@ public sealed class AlMcpProxyStartupTests : IDisposable
         }
         finally
         {
-            await startup.StopAsync(Cts.Token);
+            await startup.StopAsync(Cts.Token).WaitAsync(HangGuard);
             TestAnalyzers.TryDeleteDirectory(projectDir);
         }
     }
@@ -89,8 +119,13 @@ public sealed class AlMcpProxyStartupTests : IDisposable
     [AlMcpFact]
     public async Task StopAsync_DuringStartup_CancelsAndStopsChild()
     {
-        var proxy = AlMcpFixture.CreateProxy(new CapturingLogger(), out var projectDir);
+        var logger = new CapturingLogger();
+        var proxy = AlMcpFixture.CreateProxy(logger, out var projectDir);
         var startup = NewStartup(proxy);
+
+        // Should almcp answer before the stop below, the start waits here instead of completing Ready.
+        using var stopRequested = new ManualResetEventSlim();
+        HoldStartAt(logger, AnsweringLine, stopRequested);
 
         try
         {
@@ -101,20 +136,24 @@ public sealed class AlMcpProxyStartupTests : IDisposable
             while (!proxy.IsStarted && !proxy.Ready.IsCompleted)
                 await Task.Delay(10, Cts.Token);
 
-            Assert.False(proxy.Ready.IsCompleted, "almcp became ready before the test could stop it");
+            Assert.False(proxy.Ready.IsCompleted, "the start ended before the test could stop it");
+            using var child = Process.GetProcessById(ChildProcessOf(proxy)!.Id);
 
-            var elapsed = Stopwatch.GetTimestamp();
-            await startup.StopAsync(Cts.Token);
-            var stopped = Stopwatch.GetElapsedTime(elapsed);
+            // StopAsync has cancelled the start by the time it returns its task.
+            var stop = startup.StopAsync(Cts.Token);
+            stopRequested.Set();
+            await stop.WaitAsync(HangGuard);
 
-            // Shutdown must not sit out almcp's own 30s readiness budget.
-            Assert.True(stopped < TimeSpan.FromSeconds(15), $"StopAsync took {stopped}");
+            // False, not true: the start was cancelled. A stop that sat it out would have let almcp
+            // become ready.
             Assert.True(proxy.Ready.IsCompleted);
             Assert.False(await proxy.Ready);
             Assert.False(proxy.IsStarted);
+            Assert.True(child.HasExited, "StopAsync left the almcp child running");
         }
         finally
         {
+            stopRequested.Set();
             TestAnalyzers.TryDeleteDirectory(projectDir);
         }
     }
@@ -190,17 +229,41 @@ public sealed class AlMcpProxyStartupTests : IDisposable
             proxy.NotifyToolListChangedWhenReady(server);
 
             await startup.StartAsync(Cts.Token);
-            Assert.True(await proxy.Ready.WaitAsync(TimeSpan.FromSeconds(60)));
+            Assert.True(await proxy.Ready.WaitAsync(Cts.Token));
 
-            var written = await DrainAsync(output.Reader, TimeSpan.FromSeconds(5));
+            var written = await ReadThroughFirstAsync(output.Reader, ToolListChanged, Cts.Token)
+                + await DrainAsync(output.Reader, TimeSpan.FromSeconds(5));
 
-            Assert.Equal(1, CountOccurrences(written, "notifications/tools/list_changed"));
+            Assert.Equal(1, CountOccurrences(written, ToolListChanged));
         }
         finally
         {
-            await startup.StopAsync(Cts.Token);
+            await startup.StopAsync(Cts.Token).WaitAsync(HangGuard);
             TestAnalyzers.TryDeleteDirectory(projectDir);
         }
+    }
+
+    /// <summary>
+    /// Collects what is written to <paramref name="reader"/> up to and including the first
+    /// <paramref name="needle"/>, however long that takes.
+    /// </summary>
+    private static async Task<string> ReadThroughFirstAsync(
+        PipeReader reader, string needle, CancellationToken cancellationToken)
+    {
+        var text = new StringBuilder();
+
+        while (CountOccurrences(text.ToString(), needle) == 0)
+        {
+            var result = await reader.ReadAsync(cancellationToken);
+            foreach (var segment in result.Buffer)
+                text.Append(Encoding.UTF8.GetString(segment.Span));
+
+            reader.AdvanceTo(result.Buffer.End);
+            if (result.IsCompleted)
+                break;
+        }
+
+        return text.ToString();
     }
 
     /// <summary>Collects everything written to <paramref name="reader"/> during a fixed window.</summary>
