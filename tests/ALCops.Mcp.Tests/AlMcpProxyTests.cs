@@ -89,6 +89,7 @@ public sealed class AlMcpProxyTests(AlMcpFixture fixture) : IDisposable
         var sessionId = await EvictSessionAsync();
 
         // Normally the call is the first to notice, through a 404. On a slow machine the client may be first.
+        // AlMcpProxyShutdownTests.ForwardAsync_CallGetsA404_RetriesOnAFreshSession pins the 404 path by itself.
         await AssertNextCallReconnectsAsync(sessionId, "session expired; reconnecting");
     }
 

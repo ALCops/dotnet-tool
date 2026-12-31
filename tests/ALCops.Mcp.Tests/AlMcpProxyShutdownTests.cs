@@ -24,6 +24,9 @@ public sealed class AlMcpProxyShutdownTests : IDisposable
     // And this, with the PID and a closing parenthesis behind it, just before it kills the child.
     private const string StoppingLine = "Stopping almcp process (PID ";
 
+    // And this when a call got a 404, before it is sent again on a new session.
+    private const string RetryingLine = "session expired; reconnecting and retrying";
+
     private static readonly TimeSpan ShortGrace = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan EndlessGrace = TimeSpan.FromHours(1);
 
@@ -105,6 +108,22 @@ public sealed class AlMcpProxyShutdownTests : IDisposable
 
         Assert.True(child.WaitForExit(HangGuard), "the child was not killed");
         Assert.Contains(_logger.Lines, l => l.Contains("did not end its MCP session", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// The call itself is the one to find out that the session is gone, through a 404: the script refuses the
+    /// GET stream on which the client could notice first.
+    /// </summary>
+    [NodeFact]
+    public async Task ForwardAsync_CallGetsA404_RetriesOnAFreshSession()
+    {
+        var proxy = CreateProxy(ShortGrace, "evict");
+        await proxy.StartAsync(_cts.Token);
+        OpenChild(proxy);
+
+        AssertCalledOnTheSecondSession(await proxy.ForwardAsync("al_build", null, _cts.Token));
+
+        Assert.Single(_logger.Lines, l => l.Contains(RetryingLine, StringComparison.Ordinal));
     }
 
     /// <summary>The old session is ended before the retry, and a stuck child does not answer that.</summary>
