@@ -10,8 +10,11 @@ public class ProjectLoaderTests
         // Fixtures are copied to output directory via CopyToOutputDirectory
         var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", name);
         if (!Directory.Exists(path))
+        {
             throw new DirectoryNotFoundException(
                 $"Test fixture '{name}' not found at {path}. Ensure fixtures are copied to output.");
+        }
+
         return path;
     }
 

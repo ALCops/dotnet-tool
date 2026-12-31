@@ -206,9 +206,11 @@ public sealed class WorkspaceStartupResolver
         }
 
         if (analyzerPaths.Count == 0)
+        {
             _logger.LogWarning(
                 "No analyzers configured for {Project}. al_compile will report compiler diagnostics only. " +
                 "Configure al.codeAnalyzers in .vscode/settings.json to enable cops.", primary);
+        }
 
         var rulesetPath = _analyzerResolver.GetConfiguredRulesetPath(primary);
         _logger.LogInformation("Ruleset: {Path}", rulesetPath ?? "(none)");

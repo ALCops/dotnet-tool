@@ -1,6 +1,5 @@
 using System.IO.Compression;
 using System.Text.Json;
-using ALCops.Mcp;
 using Microsoft.Extensions.Logging;
 
 namespace ALCops.Mcp.Services;
@@ -189,9 +188,11 @@ internal sealed class AlcopsAnalyzerProvisioner : IDisposable
 
             var result = await FetchAsync(version, tfm, ct);
             if (result is not null && !string.Equals(result, current, StringComparison.OrdinalIgnoreCase))
+            {
                 _logger.LogInformation(
                     "ALCops analyzers: fetched v{Version} ({Tfm}); it will be used on next start",
                     Path.GetFileName(result), tfm);
+            }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         catch (Exception ex)

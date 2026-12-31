@@ -1,10 +1,8 @@
 using System.Collections.Immutable;
 using ALCops.Mcp.Models;
-using Microsoft.Dynamics.Nav.CodeAnalysis;
 using Microsoft.Dynamics.Nav.CodeAnalysis.CodeActions;
 using Microsoft.Dynamics.Nav.CodeAnalysis.CodeFixes;
 using Microsoft.Dynamics.Nav.CodeAnalysis.Diagnostics;
-using Microsoft.Dynamics.Nav.CodeAnalysis.Text;
 using Microsoft.Dynamics.Nav.CodeAnalysis.Workspaces;
 
 namespace ALCops.Mcp.Services;
@@ -124,12 +122,16 @@ public sealed class CodeFixRunner
                 if (before is null || after is null
                     || before.FilePath is not string path
                     || session.GetDocument(path) is null)
+                {
                     return null;
+                }
 
                 // A rename: the document would have to move, which is not an in-place write.
                 if (after.FilePath is not string afterPath
                     || !string.Equals(Path.GetFullPath(afterPath), Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase))
+                {
                     return null;
+                }
 
                 var oldText = await before.GetTextAsync(ct);
                 var newText = await after.GetTextAsync(ct);

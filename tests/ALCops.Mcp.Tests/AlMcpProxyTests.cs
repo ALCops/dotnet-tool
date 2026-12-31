@@ -211,9 +211,12 @@ public sealed class AlMcpFixture : IAsyncLifetime
         if (!IsAvailable)
         {
             if (RequireAlMcp)
+            {
                 throw new InvalidOperationException(
                     "ALCOPS_TESTS_REQUIRE_ALMCP is set but almcp is not available. " +
                     "Ensure BC DevTools are extracted and BCDEVELOPMENTTOOLSPATH is set.");
+            }
+
             return;
         }
 

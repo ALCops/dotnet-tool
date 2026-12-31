@@ -1,6 +1,5 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using ALCops.Mcp.Models;
 using ModelContextProtocol.Protocol;
@@ -177,15 +176,21 @@ public static partial class CompileDiagnosticsParser
             {
                 if (filter.FilePath is not null &&
                     !d.FilePath.Equals(filter.FilePath, StringComparison.OrdinalIgnoreCase))
+                {
                     continue;
+                }
 
                 if (filter.FolderPath is not null &&
                     !d.FilePath.StartsWith(filter.FolderPath + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                {
                     continue;
+                }
 
                 if (filter.ProjectPath is not null &&
                     !d.FilePath.StartsWith(filter.ProjectPath + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                {
                     continue;
+                }
             }
 
             if (filter.Severities is not null && !filter.Severities.Contains(d.Severity))

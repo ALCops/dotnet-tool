@@ -230,8 +230,10 @@ public sealed class GuardedFileWriter
         }
 
         if (!string.Equals(current, write.ExpectedOriginal, StringComparison.Ordinal))
+        {
             return (null, new FileWriteConflict(write.FilePath,
                 $"{write.FilePath} changed on disk after the fix was computed; not overwritten. Re-run get_fixes and apply_fix."));
+        }
 
         // Encoded here, in phase 1, so nothing can fail on encoding once commits have started.
         byte[] newBytes;
