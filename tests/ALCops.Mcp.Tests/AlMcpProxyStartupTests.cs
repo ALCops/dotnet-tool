@@ -30,8 +30,7 @@ public sealed class AlMcpProxyStartupTests : IDisposable
     private const string LaunchingLine = "Starting almcp on port";
     private const string AnsweringLine = "almcp server ready on port";
 
-    // Only bounds a stop that hangs (StopAsync does not observe its token); killing a child takes far
-    // less on any runner.
+    // Only bounds a stop that hangs in spite of its token; killing a child takes far less on any runner.
     private static readonly TimeSpan HangGuard = TimeSpan.FromSeconds(90);
 
     private CancellationTokenSource Cts { get; } = new(TimeSpan.FromSeconds(90));
@@ -284,7 +283,7 @@ public sealed class AlMcpProxyStartupTests : IDisposable
                 "not available",
                 string.Concat(result.Content.OfType<ModelContextProtocol.Protocol.TextContentBlock>().Select(c => c.Text)));
 
-            await startup.StopAsync(Cts.Token);
+            await startup.StopAsync(Cts.Token).WaitAsync(HangGuard);
         }
         finally
         {

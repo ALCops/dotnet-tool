@@ -227,7 +227,7 @@ public sealed class ApplyFixAlMcpFixture : IAsyncLifetime
     public async Task DisposeAsync()
     {
         if (Proxy is not null)
-            await Proxy.DisposeAsync();
+            await Proxy.DisposeBoundedAsync();
 
         TestAnalyzers.TryDeleteDirectory(ProjectDir);
     }

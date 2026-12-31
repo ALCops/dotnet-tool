@@ -99,7 +99,7 @@ public sealed class AnalyzeToolTests
 
             // Never started; disposing completes Ready with false, as a failed start does.
             var proxy = new AlMcpProxy(locator, resolver, new CapturingLogger());
-            await proxy.DisposeAsync();
+            await proxy.DisposeBoundedAsync();
 
             var sc = new ServiceCollection();
             sc.AddSingleton(proxy);
@@ -136,7 +136,7 @@ public sealed class AnalyzeToolTests
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
                 AnalyzeTool.Analyze(sc.BuildServiceProvider(), analyzerResolver, resolver, cancellationToken: cts.Token));
 
-            await proxy.DisposeAsync();
+            await proxy.DisposeBoundedAsync();
         }
         finally
         {
@@ -437,7 +437,7 @@ public sealed class AnalyzeAlMcpFixture : IAsyncLifetime
     public async Task DisposeAsync()
     {
         if (Proxy is not null)
-            await Proxy.DisposeAsync();
+            await Proxy.DisposeBoundedAsync();
 
         TestAnalyzers.TryDeleteDirectory(_tempRoot);
     }
