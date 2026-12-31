@@ -100,9 +100,10 @@ public sealed class AlcopsAnalyzerProvisionerTests : IDisposable
         new(TestAnalyzers.ToolsLocator, option, handler, _cacheRoot, logger);
 
     // An infinite index timeout, so that a gated request ends only by its gate or by cancellation.
-    private AlcopsAnalyzerProvisioner CreateWithoutResolveTimeout(FakeHandler handler) =>
+    private AlcopsAnalyzerProvisioner CreateWithoutResolveTimeout(
+        FakeHandler handler, ILogger<AlcopsAnalyzerProvisioner>? logger = null) =>
         new(TestAnalyzers.ToolsLocator, AlcopsAnalyzersOption.Latest, handler, _cacheRoot,
-            NullLogger<AlcopsAnalyzerProvisioner>.Instance)
+            logger ?? NullLogger<AlcopsAnalyzerProvisioner>.Instance)
         {
             ResolveTimeout = Timeout.InfiniteTimeSpan
         };
@@ -698,8 +699,8 @@ public sealed class AlcopsAnalyzerProvisionerTests : IDisposable
     }
 
     // The Latest-mode fast path finds the newest stable version in cache and returns
-    // it immediately — the prerelease is excluded by includePrerelease: false. No NuGet
-    // request is needed for the fast path; no "last resort" warning is logged.
+    // it immediately — the prerelease is excluded by includePrerelease: false. The fast
+    // path waits for no NuGet request; no "last resort" warning is logged.
     [Fact]
     public async Task Provision_Latest_StableAndPrereleaseCached_FastPathUsesStable_NoLastResortWarning()
     {
@@ -709,18 +710,23 @@ public sealed class AlcopsAnalyzerProvisionerTests : IDisposable
         var handler = new FakeHandler { Gate = new TaskCompletionSource() };
         handler.Respond(IndexUrl, IndexJson);
         var logger = new CapturingLogger();
-        using var provisioner = Create(AlcopsAnalyzersOption.Latest, handler, logger);
+        using var provisioner = CreateWithoutResolveTimeout(handler, logger);
         var run = provisioner.ProvisionAsync(CancellationToken.None);
-        var result = await provisioner.Ready;
+
+        // The gate is closed, so no request has been answered: Ready comes from the cache alone.
+        var result = await provisioner.Ready.WaitAsync(HangGuard);
 
         Assert.NotNull(result);
         Assert.Equal(stableDir, result);
-        Assert.Empty(handler.RequestUrls);
+        Assert.False(provisioner.BackgroundRefresh.IsCompleted);
         Assert.DoesNotContain(logger.Entries, e =>
             e.Level == LogLevel.Warning && e.Message.Contains("no stable version cached"));
 
         handler.Gate.SetResult();
-        await run;
+        await run.WaitAsync(HangGuard);
+
+        // The background refresh asked for the index and, as 1.2.0 is cached, downloaded nothing.
+        Assert.Equal(IndexUrl, Assert.Single(handler.RequestUrls));
     }
 
     // Documented last-resort behaviour: when the requested pinned version is unavailable
