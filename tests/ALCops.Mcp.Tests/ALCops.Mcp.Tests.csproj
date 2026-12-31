@@ -13,6 +13,7 @@
 
     <ItemGroup>
         <PackageReference Include="Microsoft.NET.Test.Sdk" />
+        <PackageReference Include="Verify.Xunit" />
         <PackageReference Include="xunit" />
         <PackageReference Include="xunit.runner.visualstudio">
             <PrivateAssets>all</PrivateAssets>
@@ -61,6 +62,20 @@
          restore path to run time. -->
     <ItemGroup>
         <AssemblyMetadata Include="BcToolsPath" Value="$(BcToolsPath)" />
+    </ItemGroup>
+
+    <!-- Verify.Xunit adds a global using for Xunit, which would make the `using Xunit;` of every test file an
+         unused using (IDE0005, a build error). -->
+    <ItemGroup>
+        <Using Remove="Xunit" />
+    </ItemGroup>
+
+    <!-- The accepted snapshots travel with the test build: the CI version matrix runs it without the
+         sources (see VerifySetup). Verify's own props also pick up the copies in bin, which must not be
+         copied again. -->
+    <ItemGroup>
+        <None Remove="bin/**;obj/**" />
+        <None Update="**/*.verified.*" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
 
     <!-- Copy test fixture files to output -->
