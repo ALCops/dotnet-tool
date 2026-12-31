@@ -291,7 +291,8 @@ jobs:
           MATRIX: ${{ needs.test.result }}
         run: |
           echo "required: floor on Ubuntu and Windows: $BUILD, collected results: $REPORT"
-          echo "informational: floor on macOS: $MACOS, version matrix: $MATRIX"
+          # continue-on-error reports a failed leg as success here; its own check shows the failure.
+          echo "informational (success = it ran, tests may have failed): floor on macOS: $MACOS, version matrix: $MATRIX"
           result=failure
           if [ "$BUILD" = "success" ] && [ "$REPORT" = "success" ]; then
             result=success
