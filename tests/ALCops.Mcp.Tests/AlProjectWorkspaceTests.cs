@@ -358,6 +358,66 @@ public sealed class AlProjectWorkspaceTests : IDisposable
         }
     }
 
+    // --- Packages shared between projects (F13, #123) --------------------------------------------
+    //
+    // The tests named Today_* assert a gap with al compile, so they pass while it exists. The compiler's
+    // one symbol loader keeps what it found for a reference, whichever project asked first. Each message
+    // states the outcome that replaces the assertion once #123 is decided.
+
+    /// <summary>
+    /// A project without downloaded packages takes the propagated dependencies away from a complete
+    /// project that loads after it: the loader keeps the empty list it found for the same reference.
+    /// </summary>
+    [AlCompilerFact]
+    public async Task Today_AProjectWithoutPackagesHidesThePropagatedDependenciesOfALaterOne()
+    {
+        var dependency = CopyFixture("Dependency");
+        var propagator = CopyFixture("DependencyPropagator");
+        await BuildPackageAsync(dependency, propagator);
+        var complete = CreatePropagatorConsumer();
+        await BuildPackageAsync(dependency, complete);
+        await BuildPackageAsync(propagator, complete, "propagator.app");
+        var withoutPackages = CreatePropagatorConsumer();
+        await AssertAloneAgreesAsync(complete, []);
+
+        Assert.NotEmpty(await DiagnosticsAsync(await LoadAsync(withoutPackages)));
+
+        AssertGap(
+            today:
+            [
+                new("ConsumerMgt.al", 5, 26, "error", "AL0185"),
+                new("ConsumerMgt.al", 6, 24, "error", "AL0185"),
+                new("ConsumerTableExt.al", 1, 51, "error", "AL0247"),
+            ],
+            await DiagnosticsAsync(await LoadAsync(complete)),
+            parity: "no diagnostic, because the package cache of the project is complete.");
+    }
+
+    /// <summary>
+    /// Two projects ask for the same minimum version and hold different ones. The project that loads
+    /// second gets the first one's package, although its own cache has the package too.
+    /// </summary>
+    [AlCompilerFact]
+    public async Task Today_AProjectGetsThePackageVersionOfAnEarlierOne()
+    {
+        var dependency = CopyFixture("Dependency");
+        var newerDependency = CopyFixture("Dependency");
+        TestAnalyzers.SetAppJson(newerDependency, "version", "\"2.0.0.0\"");
+        await ReplaceInFileAsync(newerDependency, "DependencyMgt.al", "GetDescription", "GetNewDescription");
+        var withNewer = await CreateConsumerOfTheNewerVersionAsync(newerDependency);
+        var withOlder = await CreateConsumerOfTheNewerVersionAsync(dependency);
+        ReportedDiagnostic missingProcedure = new("ConsumerMgt.al", 8, 54, "error", "AL0132");
+        await AssertAloneAgreesAsync(withNewer, []);
+        await AssertAloneAgreesAsync(withOlder, [missingProcedure]);
+
+        Assert.Empty(await DiagnosticsAsync(await LoadAsync(withNewer)));
+
+        AssertGap(
+            today: [],
+            await DiagnosticsAsync(await LoadAsync(withOlder)),
+            parity: $"[{missingProcedure}], because version 1.0 in the project's own package cache lacks the procedure.");
+    }
+
     // --- Plumbing --------------------------------------------------------------------------------
 
     private static readonly ReportedDiagnostic ObsoleteCall = new("SuppressWarnings.al", 7, 26, "warning", "AL0432");
@@ -396,10 +456,63 @@ public sealed class AlProjectWorkspaceTests : IDisposable
         Assert.True(consumer.Workspace.TryApplyChanges(solution));
     }
 
-    /// <summary>Compiles <paramref name="dependency"/> into the package cache of <paramref name="consumer"/>.</summary>
-    private async Task BuildPackageAsync(string dependency, string consumer)
+    /// <summary>
+    /// The control of the gap tests: loaded on its own, the project reports what <c>al compile</c> reports,
+    /// which is <paramref name="expected"/>. So a difference after that comes from the other project.
+    /// </summary>
+    private async Task AssertAloneAgreesAsync(string project, ReportedDiagnostic[] expected)
     {
-        var package = Path.Combine(consumer, ".alpackages", "dependency.app");
+        using var alone = new ProjectSessionManager(new ProjectLoader());
+
+        Assert.Equal(expected, await AlCompiler.CompileAsync(project, OutputPackage, ct: _cts.Token));
+        Assert.Equal(expected, await DiagnosticsAsync(await alone.GetOrLoadProjectAsync(project, _cts.Token)));
+    }
+
+    private static void AssertGap(ReportedDiagnostic[] today, IReadOnlyList<ReportedDiagnostic> tool, string parity) =>
+        Assert.True(tool.SequenceEqual(today),
+            $"Parity (#123): {parity} If the tool reports that now, the gap is closed: assert it, and drop " +
+            "Today_ from the name.\n" +
+            $"The gap:          [{string.Join("; ", today.AsEnumerable())}]\n" +
+            $"The tool reports: [{string.Join("; ", tool)}]");
+
+    /// <summary>
+    /// <c>DependencyConsumer</c> with only a dependency on <c>DependencyPropagator</c>, which propagates
+    /// the one on <c>Dependency</c>.
+    /// </summary>
+    private string CreatePropagatorConsumer()
+    {
+        var consumer = CopyFixture("DependencyConsumer");
+        TestAnalyzers.SetAppJson(consumer, "id", $"\"{Guid.NewGuid()}\"");
+        TestAnalyzers.SetAppJson(consumer, "dependencies",
+            """[{ "id": "00000000-0000-0000-0000-000000000012", "name": "DependencyPropagator", "publisher": "ALCops", "version": "1.0.0.0" }]""");
+        return consumer;
+    }
+
+    /// <summary>
+    /// <c>DependencyConsumer</c>, which asks for version 1.0 or later, with a call to a procedure that only
+    /// version 2.0 has, and <paramref name="dependency"/> in its package cache.
+    /// </summary>
+    private async Task<string> CreateConsumerOfTheNewerVersionAsync(string dependency)
+    {
+        var consumer = CopyFixture("DependencyConsumer");
+        TestAnalyzers.SetAppJson(consumer, "id", $"\"{Guid.NewGuid()}\"");
+        await ReplaceInFileAsync(consumer, "ConsumerMgt.al", "GetDescription", "GetNewDescription");
+        await BuildPackageAsync(dependency, consumer);
+        return consumer;
+    }
+
+    private async Task ReplaceInFileAsync(string project, string file, string oldText, string newText)
+    {
+        var path = Path.Combine(project, file);
+        var text = await File.ReadAllTextAsync(path, _cts.Token);
+        Assert.Contains(oldText, text, StringComparison.Ordinal);
+        await File.WriteAllTextAsync(path, text.Replace(oldText, newText, StringComparison.Ordinal), _cts.Token);
+    }
+
+    /// <summary>Compiles <paramref name="dependency"/> into the package cache of <paramref name="consumer"/>.</summary>
+    private async Task BuildPackageAsync(string dependency, string consumer, string packageName = "dependency.app")
+    {
+        var package = Path.Combine(consumer, ".alpackages", packageName);
         Directory.CreateDirectory(Path.GetDirectoryName(package)!);
         Assert.Empty(await AlCompiler.CompileAsync(dependency, package, ct: _cts.Token));
         Assert.True(File.Exists(package), $"alc did not write {package}.");
