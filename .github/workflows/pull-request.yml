@@ -87,7 +87,9 @@ jobs:
 
   # The one status check the ruleset on main requires. build-and-test is skipped when no
   # code changed, on a same-repository release merge-back and for drafts; a failed "changes"
-  # job also skips it, which is why its own result is evaluated here.
+  # job also skips it, which is why its own result is evaluated here. When it ran, the
+  # required-result output decides and not the job's result: an informational job that never
+  # got a runner makes that result "abandoned" (issue #55). A missing output is red.
   ci-result:
     name: CI result
     runs-on: ubuntu-latest
@@ -100,11 +102,9 @@ jobs:
           CHANGES: ${{ needs.changes.result }}
           CODE: ${{ needs.changes.outputs.code }}
           BUILD: ${{ needs.build-and-test.result }}
+          REQUIRED: ${{ needs.build-and-test.outputs.required-result }}
         run: |
           echo "changes: $CHANGES (code: $CODE)"
-          echo "build-and-test: $BUILD"
+          echo "build-and-test: $BUILD (required legs: ${REQUIRED:-no result})"
           [ "$CHANGES" = "success" ] || exit 1
-          case "$BUILD" in
-            success|skipped) exit 0 ;;
-            *) exit 1 ;;
-          esac
+          [ "$BUILD" = "skipped" ] || [ "$REQUIRED" = "success" ]
