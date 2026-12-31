@@ -154,8 +154,9 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
                 folder,
                 [FolderOf(duplicate)],
                 $"Cannot load {folder}: its app ID {app.AppId} is also the app ID of {FolderOf(duplicate)}, which is " +
-                "loaded already. Two projects with one app ID cannot be loaded together. Give one of them another id " +
-                "in app.json, or restart the server to use the other folder.");
+                "loaded already. Two projects with one app ID cannot be loaded together. Change the id in " +
+                $"{Path.Combine(folder, "app.json")}, or restart the server to use this folder instead. Also restart the " +
+                "server after changing the app.json of a loaded project, which is not read again.");
         }
 
         if (FindCycle(solution, added) is { } cycle)
@@ -167,7 +168,8 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
                 [.. cycle.Select(FolderOf)],
                 $"Cannot load {folder}: its dependencies make a cycle with the loaded projects: " +
                 $"{string.Join(" -> ", [$"{added.Name} ({folder})", .. steps, added.Name])}. " +
-                "Remove one of these dependencies from app.json.");
+                $"Remove the dependency from {Path.Combine(folder, "app.json")}, or restart the server after changing " +
+                "the app.json of a loaded project, which is not read again.");
         }
     }
 
