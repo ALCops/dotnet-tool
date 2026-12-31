@@ -958,7 +958,11 @@ public sealed class AlProjectWorkspaceTests : IDisposable
     }
 }
 
-/// <summary>Runs only where the volume of the test projects does, or does not, tell two casings of a path apart.</summary>
+/// <summary>
+/// Runs only where both the volume of the test projects and <see cref="ProjectScope.PathComparer"/> do, or do
+/// not, tell two casings of a path apart. The comparer follows the operating system, so they can differ: on a
+/// case-sensitive macOS volume, for example.
+/// </summary>
 internal sealed class CaseSensitivityFactAttribute : FactAttribute
 {
     private static readonly bool IsCaseSensitive = Probe();
@@ -967,6 +971,8 @@ internal sealed class CaseSensitivityFactAttribute : FactAttribute
     {
         if (caseSensitive != IsCaseSensitive)
             Skip = $"The file system {(IsCaseSensitive ? "is case-sensitive" : "ignores case")} here.";
+        else if (caseSensitive == ProjectScope.PathComparer.Equals("a", "A"))
+            Skip = $"ProjectScope.PathComparer {(caseSensitive ? "ignores case" : "is case-sensitive")} here, unlike the file system.";
     }
 
     private static bool Probe()
