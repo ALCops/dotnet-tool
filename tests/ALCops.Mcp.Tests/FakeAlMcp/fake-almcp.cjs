@@ -8,6 +8,7 @@
 //   node fake-almcp.cjs evict --port <port> ...                answers a tools/call on its first session with 404
 //   node fake-almcp.cjs evict-mute-goodbye --port <port> ...   both of the above
 //   node fake-almcp.cjs fail-mute-goodbye --port <port> ...    as evict-mute-goodbye, but it answers with 500
+//   node fake-almcp.cjs evict-then-error --port <port> ...     as evict, and al_compile gets a JSON-RPC error on the second session
 //   node fake-almcp.cjs fail-one <failure> --port <port> ...   fails one call while another is pending, see answerFailOne
 //
 // It refuses the GET stream, so a client can only learn from its own request that the session is gone.
@@ -18,10 +19,15 @@ const http = require('node:http');
 const mode = process.argv[2];
 const port = Number(process.argv[process.argv.indexOf('--port') + 1]);
 const muteGoodbye = mode === 'mute-goodbye' || mode === 'evict-mute-goodbye' || mode === 'fail-mute-goodbye';
-const evictFirstSession = mode === 'evict' || mode === 'evict-mute-goodbye';
+const evictFirstSession = mode === 'evict' || mode === 'evict-mute-goodbye' || mode === 'evict-then-error';
 const failFirstSession = mode === 'fail-mute-goodbye';
 let sessions = 0;
 let answerHeldCall = () => { };
+
+function replyWithError(id, response) {
+    response.writeHead(200, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32602, message: 'fake failure' } }));
+}
 
 // On the first session al_build gets its answer only when al_getdiagnostics is called, and al_compile fails with
 // the <failure> of the command line. True when this took care of the request.
@@ -40,8 +46,7 @@ function answerFailOne(tool, id, response, answer) {
 
     switch (process.argv[3]) {
         case 'json-rpc-error':
-            response.writeHead(200, { 'Content-Type': 'application/json' });
-            response.end(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32602, message: 'fake failure' } }));
+            replyWithError(id, response);
             break;
         case 'no-reply': // The answer ends before the reply is in it, as when the connection is lost.
             response.writeHead(200, { 'Content-Type': 'text/event-stream' }).end();
@@ -100,6 +105,11 @@ const server = http.createServer((request, response) => {
 
             if (failFirstSession && session === 'fake-1') {
                 response.writeHead(500).end();
+                return;
+            }
+
+            if (mode === 'evict-then-error' && session === 'fake-2' && params.name === 'al_compile') {
+                replyWithError(id, response);
                 return;
             }
 

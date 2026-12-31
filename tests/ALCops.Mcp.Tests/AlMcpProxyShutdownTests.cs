@@ -219,6 +219,22 @@ public sealed class AlMcpProxyShutdownTests : IDisposable
         Assert.Equal("called on fake-1", TextOf(next));
     }
 
+    /// <summary>As above, but the error is the answer to the retry after a 404: the fresh session works too.</summary>
+    [NodeFact]
+    public async Task ForwardAsync_RetryAfterA404GetsAJsonRpcError_KeepsTheFreshSession()
+    {
+        var proxy = CreateProxy(ShortGrace, "evict-then-error");
+        await proxy.StartAsync(_cts.Token);
+        OpenChild(proxy);
+
+        var failed = await proxy.ForwardAsync("al_compile", null, _cts.Token).WaitAsync(HangGuard);
+
+        Assert.True(failed.IsError);
+        Assert.Equal("Error calling MS AL MCP tool 'al_compile': Request failed (remote): fake failure", TextOf(failed));
+        Assert.Single(_logger.Lines, l => l.Contains(RetryingLine, StringComparison.Ordinal));
+        AssertCalledOnTheSecondSession(await proxy.ForwardAsync("al_getdiagnostics", null, _cts.Token).WaitAsync(HangGuard));
+    }
+
     /// <summary>
     /// Without a reply the connection may be lost, so this does end the session, although the SDK reports it with the
     /// base class of the exception for a JSON-RPC error.
