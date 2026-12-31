@@ -1,6 +1,6 @@
 # Dnn. Title, one sentence in noun or imperative form
 
-- **Status:** Accepted | Superseded by Dnn (date) | Partly superseded by Dnn (date)
+- **Status:** Proposed, taken by the loop, needs review (#issue) | Accepted | Superseded by Dnn (date) | Partly superseded by Dnn (date)
 - **Date:** YYYY-MM-DD
 
 - **Decision:** what was decided, in one sentence.
