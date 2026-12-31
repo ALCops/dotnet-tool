@@ -1,4 +1,5 @@
 using ALCops.Mcp.Services;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
@@ -21,13 +22,16 @@ public sealed class WorkspaceStartupResolverTests : IDisposable
             Directory.Delete(_root, recursive: true);
     }
 
-    private static WorkspaceStartupResolver CreateResolver(params string[] projects)
+    private static WorkspaceStartupResolver CreateResolver(params string[] projects) =>
+        CreateResolver(NullLogger<WorkspaceStartupResolver>.Instance, projects);
+
+    private static WorkspaceStartupResolver CreateResolver(ILogger<WorkspaceStartupResolver> logger, params string[] projects)
     {
         var (analyzerResolver, loader) = TestAnalyzers.CreateAnalyzerResolver();
         return new WorkspaceStartupResolver(
             analyzerResolver,
             loader,
-            NullLogger<WorkspaceStartupResolver>.Instance,
+            logger,
             projects.Length > 0 ? projects : null);
     }
 
@@ -237,6 +241,48 @@ public sealed class WorkspaceStartupResolverTests : IDisposable
         Assert.Single(args, a => a == "--packagecachepath");
     }
 
+    /// <summary>
+    /// The tool's own compilation reads this setting too, so without the flag <c>analyze</c> reports a
+    /// <c>dotnet</c> type as missing that <c>get_fixes</c> resolves. Relative entries stay relative, for
+    /// the reason given at the package cache.
+    /// </summary>
+    [Theory]
+    [InlineData("""["./.netpackages", "../shared"]""", "./.netpackages;../shared")]
+    [InlineData("\"../shared\"", "../shared")]
+    public void BuildAlMcpArgs_PassesAssemblyProbingPathsAsWritten(string setting, string expected)
+    {
+        var project = CreateProject("App");
+        WriteSettings(project, $$"""{ "al.assemblyProbingPaths": {{setting}} }""");
+        var logger = new CapturingLogger<WorkspaceStartupResolver>();
+
+        var args = CreateResolver(logger, project).BuildAlMcpArgs([]);
+
+        Assert.Equal(expected, ValueOf(args, "--assemblyprobingpaths"));
+        Assert.Contains($"Assembly probing paths: {expected.Replace(";", "; ", StringComparison.Ordinal)}", logger.Lines);
+    }
+
+    [Fact]
+    public void BuildAlMcpArgs_WithoutAssemblyProbingPaths_OmitsTheFlag()
+    {
+        var project = CreateProject("App");
+        var logger = new CapturingLogger<WorkspaceStartupResolver>();
+
+        Assert.DoesNotContain("--assemblyprobingpaths", CreateResolver(logger, project).BuildAlMcpArgs([]));
+        Assert.Contains("Assembly probing paths: (none)", logger.Lines);
+    }
+
+    [Fact]
+    public void BuildAlMcpArgs_UserAssemblyProbingPathsWin()
+    {
+        var project = CreateProject("App");
+        WriteSettings(project, """{ "al.assemblyProbingPaths": "../shared" }""");
+
+        var args = CreateResolver(project).BuildAlMcpArgs(["--assemblyprobingpaths", @"C:\assemblies"]);
+
+        Assert.Equal(@"C:\assemblies", ValueOf(args, "--assemblyprobingpaths"));
+        Assert.Single(args, a => a == "--assemblyprobingpaths");
+    }
+
     [Fact]
     public void BuildAlMcpArgs_ProjectWithoutAnalyzerConfig_OmitsCodeAnalysisFlags()
     {
@@ -274,6 +320,12 @@ public sealed class WorkspaceStartupResolverTests : IDisposable
         Assert.Equal("../a", ValueOf(args2, "--packagecachepath"));
 
         Assert.Same(await resolver.GetConfigAsync(), await resolver.GetConfigAsync());
+    }
+
+    private static void WriteSettings(string project, string json)
+    {
+        Directory.CreateDirectory(Path.Combine(project, ".vscode"));
+        File.WriteAllText(Path.Combine(project, ".vscode", "settings.json"), json);
     }
 
     private static string? ValueOf(string[] args, string flag)

@@ -518,7 +518,7 @@ public sealed class AlProjectWorkspaceTests : IDisposable
         Assert.True(File.Exists(package), $"alc did not write {package}.");
     }
 
-    private static string CreateProbingFolder(string project)
+    internal static string CreateProbingFolder(string project)
     {
         var folder = Path.Combine(project, "probing");
         Directory.CreateDirectory(folder);
@@ -527,7 +527,7 @@ public sealed class AlProjectWorkspaceTests : IDisposable
         return folder;
     }
 
-    private static void WriteSettings(string project, string json)
+    internal static void WriteSettings(string project, string json)
     {
         Directory.CreateDirectory(Path.Combine(project, ".vscode"));
         File.WriteAllText(Path.Combine(project, ".vscode", "settings.json"), json);
