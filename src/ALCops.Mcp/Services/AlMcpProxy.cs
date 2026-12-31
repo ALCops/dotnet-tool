@@ -97,16 +97,25 @@ public sealed class AlMcpProxy : IAsyncDisposable
 
         for (var attempt = 1; ; attempt++)
         {
-            // A shutdown may have stopped waiting for this start; a child launched now would outlive it.
+            // Only spares a launch that is pointless by now. The stop can also come after this line, which
+            // is what the kill below is for.
             cancellationToken.ThrowIfCancellationRequested();
 
             _port = FindFreePort();
-            LaunchChild(["--port", _port.ToString(), .. resolverArgs]);
+            var child = LaunchChild(["--port", _port.ToString(), .. resolverArgs]);
 
             try
             {
                 await WaitForServerReady(cancellationToken);
                 break;
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                // A stop that no longer waited for this start may have looked for a child before there was
+                // one. It cancels the token before it looks, and the poll reads the token after the launch,
+                // so either the stop sees the child or this start sees the cancellation.
+                KillCancelledChild(child);
+                throw;
             }
             catch (InvalidOperationException ex) when (attempt < MaxStartAttempts && _childProcess is { HasExited: true })
             {
@@ -127,7 +136,19 @@ public sealed class AlMcpProxy : IAsyncDisposable
         _logger.LogInformation("Discovered {Count} tools from almcp", _cachedTools.Count);
     }
 
-    private void LaunchChild(string[] args)
+    private static void KillCancelledChild(Process child)
+    {
+        try
+        {
+            child.Kill(entireProcessTree: true);
+        }
+        catch (InvalidOperationException)
+        {
+            // The stop did see the child: it has killed it and let go of it.
+        }
+    }
+
+    private Process LaunchChild(string[] args)
     {
         _logger.LogInformation("Starting almcp on port {Port}: {Description} {Args}",
             _port, _launch!.Description, string.Join(' ', args));
@@ -149,13 +170,15 @@ public sealed class AlMcpProxy : IAsyncDisposable
         foreach (var arg in args)
             psi.ArgumentList.Add(arg);
 
-        _childProcess = Process.Start(psi)
+        var child = Process.Start(psi)
             ?? throw new InvalidOperationException("Failed to start almcp process.");
+        _childProcess = child;
 
-        _childProcess.OutputDataReceived += (_, e) => LogChildLine(e.Data);
-        _childProcess.ErrorDataReceived += (_, e) => LogChildLine(e.Data);
-        _childProcess.BeginOutputReadLine();
-        _childProcess.BeginErrorReadLine();
+        child.OutputDataReceived += (_, e) => LogChildLine(e.Data);
+        child.ErrorDataReceived += (_, e) => LogChildLine(e.Data);
+        child.BeginOutputReadLine();
+        child.BeginErrorReadLine();
+        return child;
     }
 
     private void LogChildLine(string? line)
@@ -452,19 +475,22 @@ public sealed class AlMcpProxy : IAsyncDisposable
                 _logger.LogWarning("almcp did not end its MCP session in time; stopping it anyway.");
         }
 
-        if (_childProcess is not null && !_childProcess.HasExited)
+        // Read once: a start that nobody waits for any more can still set it, and a child that is disposed
+        // here without a kill is out of reach for that start as well.
+        var child = _childProcess;
+        if (child is not null && !child.HasExited)
         {
-            var pid = _childProcess.Id;
+            var pid = child.Id;
             _logger.LogInformation("Stopping almcp process (PID {Pid})", pid);
             try
             {
-                _childProcess.Kill(entireProcessTree: true);
+                child.Kill(entireProcessTree: true);
 
                 // This also waits for the end of the redirected output, which any process that inherited
                 // it keeps open. The kill misses such a process when its own parent is already gone.
                 using var grace = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 grace.CancelAfter(ShutdownGracePeriod);
-                await _childProcess.WaitForExitAsync(grace.Token);
+                await child.WaitForExitAsync(grace.Token);
             }
             catch (OperationCanceledException)
             {
@@ -478,7 +504,7 @@ public sealed class AlMcpProxy : IAsyncDisposable
             }
         }
 
-        _childProcess?.Dispose();
+        child?.Dispose();
         _childProcess = null;
 
         _clientGate.Dispose();

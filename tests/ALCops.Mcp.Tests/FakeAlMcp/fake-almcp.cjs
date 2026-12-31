@@ -3,6 +3,7 @@
 // Stands in for almcp in AlMcpProxyShutdownTests: an MCP server without tools that is hard to stop.
 //
 //   node fake-almcp.cjs orphan <pid file> --port <port> ...    leaves a process behind that a kill of the tree misses
+//   node fake-almcp.cjs plain --port <port> ...                no quirk of its own, but it runs until it is killed
 //   node fake-almcp.cjs mute-goodbye --port <port> ...         never answers the DELETE that ends the session
 
 const { spawn } = require('node:child_process');

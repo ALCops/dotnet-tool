@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using ALCops.Mcp.Services;
 using ALCops.Mcp.Tests.Spikes.EditHost;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 using Xunit.Abstractions;
@@ -15,6 +16,9 @@ namespace ALCops.Mcp.Tests;
 /// </summary>
 public sealed class AlMcpProxyShutdownTests : IDisposable
 {
+    // The proxy logs this just before it launches the child.
+    private const string LaunchingLine = "Starting almcp on port";
+
     private static readonly TimeSpan ShortGrace = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan EndlessGrace = TimeSpan.FromHours(1);
 
@@ -25,6 +29,7 @@ public sealed class AlMcpProxyShutdownTests : IDisposable
     private readonly ITestOutputHelper _output;
     private readonly CapturingLogger _logger = new();
     private readonly CancellationTokenSource _cts = new(TimeSpan.FromSeconds(90));
+    private AlMcpProxy? _proxy;
     private Process? _child;
     private readonly string _directory = Path.Combine(Path.GetTempPath(), $"alcops-shutdown-{Guid.NewGuid():N}");
 
@@ -97,24 +102,60 @@ public sealed class AlMcpProxyShutdownTests : IDisposable
         Assert.Contains(_logger.Lines, l => l.Contains("did not end its MCP session", StringComparison.Ordinal));
     }
 
-    /// <summary>A start that does not react to its cancellation: here it is held just before the launch.</summary>
-    [Fact]
-    public async Task StopAsync_StartDoesNotEnd_WarnsAndReturnsWhenTheTokenIsCancelled()
+    /// <summary>
+    /// A start that does not react to its cancellation. Here it is held just before the launch, past its own
+    /// check of the token, so it launches a child after the stop has looked for one.
+    /// </summary>
+    [NodeFact]
+    public async Task StopAsync_StartDoesNotEnd_WarnsAndTheLateChildIsKilled()
     {
-        var proxy = CreateProxy(EndlessGrace);
-        // Once released, the start must not leave a process behind.
-        LaunchOf(proxy) = new BcToolsLocator.AlMcpLaunch(Path.Combine(_directory, "missing"), [], "missing");
+        var proxy = CreateProxy(EndlessGrace, "plain");
 
+        await StopWhileStartIsHeldAsync(proxy, hold => _logger.OnLine = line =>
+        {
+            if (line.StartsWith(LaunchingLine, StringComparison.Ordinal))
+                hold();
+        });
+
+        // The stop had already let go of what it knew, so this is the child that came after it.
+        var child = ChildProcessOf(proxy);
+        Assert.NotNull(child);
+        Assert.True(child.WaitForExit(HangGuard), "the start left a child running after the stop");
+    }
+
+    /// <summary>As above, but held before the check of the token: then nothing is launched at all.</summary>
+    [NodeFact]
+    public async Task StopAsync_StartHeldBeforeTheTokenCheck_LaunchesNothing()
+    {
+        var resolverLogger = new CapturingLogger<WorkspaceStartupResolver>();
+        var proxy = CreateProxy(EndlessGrace, resolverLogger, "plain");
+
+        // The resolver logs this while the start collects the arguments for almcp, if there is a project.
+        File.WriteAllText(
+            Path.Combine(_directory, "app.json"), """{"id":"","name":"Test","publisher":"T","version":"1.0.0.0"}""");
+        await StopWhileStartIsHeldAsync(proxy, hold => resolverLogger.OnLine = line =>
+        {
+            if (line.StartsWith("Package cache:", StringComparison.Ordinal))
+                hold();
+        });
+
+        Assert.DoesNotContain(_logger.Lines, l => l.StartsWith(LaunchingLine, StringComparison.Ordinal));
+        Assert.Null(ChildProcessOf(proxy));
+    }
+
+    /// <summary>
+    /// Stops the proxy while its start is held, and lets the start go on only after the stop has returned.
+    /// <paramref name="arm"/> gets the action that holds the start, to be called on the thread of the start.
+    /// </summary>
+    private async Task StopWhileStartIsHeldAsync(AlMcpProxy proxy, Action<Action> arm)
+    {
         using var held = new ManualResetEventSlim();
         using var release = new ManualResetEventSlim();
-        _logger.OnLine = line =>
+        arm(() =>
         {
-            if (line.StartsWith("Starting almcp on port", StringComparison.Ordinal))
-            {
-                held.Set();
-                release.Wait(_cts.Token);
-            }
-        };
+            held.Set();
+            release.Wait(_cts.Token);
+        });
 
         var startupLogger = new CapturingLogger<AlMcpProxyStartup>();
         var startup = new AlMcpProxyStartup(proxy, startupLogger);
@@ -126,17 +167,25 @@ public sealed class AlMcpProxyShutdownTests : IDisposable
             using var shutdown = new CancellationTokenSource(ShortGrace);
             await MeasureAsync(() => startup.StopAsync(shutdown.Token));
 
-            Assert.Single(startupLogger.Lines, l => l.Contains("start did not end in time", StringComparison.Ordinal));
-            Assert.False(await proxy.Ready.WaitAsync(_cts.Token));
+            Assert.Null(ChildProcessOf(proxy));
         }
         finally
         {
             release.Set();
             await StartupOf(startup).WaitAsync(HangGuard);
         }
+
+        Assert.False(await proxy.Ready.WaitAsync(_cts.Token));
+
+        // One line: the start ended because of its cancellation, not because it failed.
+        Assert.Contains("start did not end in time", Assert.Single(startupLogger.Lines), StringComparison.Ordinal);
     }
 
-    private AlMcpProxy CreateProxy(TimeSpan grace, params string[] scriptArgs)
+    private AlMcpProxy CreateProxy(TimeSpan grace, params string[] scriptArgs) =>
+        CreateProxy(grace, NullLogger<WorkspaceStartupResolver>.Instance, scriptArgs);
+
+    private AlMcpProxy CreateProxy(
+        TimeSpan grace, ILogger<WorkspaceStartupResolver> resolverLogger, params string[] scriptArgs)
     {
         // Only there to make the locator find an almcp; the proxy is then pointed at the script.
         File.WriteAllText(Path.Combine(_directory, "almcp.exe"), "stub");
@@ -144,12 +193,12 @@ public sealed class AlMcpProxyShutdownTests : IDisposable
 
         var (analyzerResolver, loader) = TestAnalyzers.CreateAnalyzerResolver();
         var resolver = new WorkspaceStartupResolver(
-            analyzerResolver, loader, NullLogger<WorkspaceStartupResolver>.Instance, [_directory]);
+            analyzerResolver, loader, resolverLogger, [_directory]);
         var proxy = new AlMcpProxy(new BcToolsLocator(_directory), resolver, _logger) { ShutdownGracePeriod = grace };
 
         var script = Path.Combine(AppContext.BaseDirectory, "FakeAlMcp", "fake-almcp.cjs");
         LaunchOf(proxy) = new BcToolsLocator.AlMcpLaunch(NodeServer.NodePath!, [script, .. scriptArgs], "fake almcp");
-        return proxy;
+        return _proxy = proxy;
     }
 
     /// <summary>A handle of our own, because the proxy lets go of its handle when it stops.</summary>
@@ -168,12 +217,30 @@ public sealed class AlMcpProxyShutdownTests : IDisposable
     private void AssertWarnedAboutTheChild(Process child) =>
         Assert.Single(_logger.Lines, l => l.Contains($"almcp process (PID {child.Id}) was killed, but", StringComparison.Ordinal));
 
+    private static void KillAndRelease(Process? process)
+    {
+        using (process)
+        {
+            if (process is { HasExited: false })
+            {
+                process.Kill();
+                process.WaitForExit(HangGuard);
+            }
+        }
+    }
+
     public void Dispose()
     {
-        // Here and not in the tests, so that a test that fails halfway leaves nothing running either.
-        if (_child is { HasExited: false })
-            _child.Kill();
-        _child?.Dispose();
+        // Here and not in the tests, so that a test that fails halfway leaves nothing running either. By
+        // hand and not through the proxy, because its shutdown is what may have failed.
+        if (_proxy is not null)
+        {
+            // A start that is still running takes a killed child for one to retry; this makes it fail instead.
+            LaunchOf(_proxy) = null;
+            KillAndRelease(ChildProcessOf(_proxy));
+        }
+
+        KillAndRelease(_child);
 
         if (File.Exists(OrphanPidFile))
         {
