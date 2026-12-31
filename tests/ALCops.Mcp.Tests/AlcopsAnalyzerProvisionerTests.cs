@@ -231,7 +231,8 @@ public class AlcopsAnalyzerProvisionerTests : IDisposable
         using var provisioner = new AlcopsAnalyzerProvisioner(
             TestAnalyzers.ToolsLocator, AlcopsAnalyzersOption.Latest, handler, _cacheRoot, logger)
         {
-            ResolveTimeout = TimeSpan.FromMilliseconds(100)
+            ResolveTimeout = TimeSpan.FromMilliseconds(100),
+            DownloadTimeout = Timeout.InfiniteTimeSpan
         };
 
         await provisioner.ProvisionAsync(CancellationToken.None).WaitAsync(HangGuard);
@@ -264,8 +265,8 @@ public class AlcopsAnalyzerProvisionerTests : IDisposable
         AssertTimedOutInBackground(provisioner, logger, "Download of ALCops.Analyzers 1.2.0 timed out");
     }
 
-    // The warning is the background refresh's own: had Ready waited for the request, the
-    // timeout would have been reported by the cold-cache path ("NuGet provisioning failed").
+    // The warning is the background refresh's own: had the warm-cache path been skipped,
+    // the timeout would have been reported by the cold-cache path ("NuGet provisioning failed").
     private static void AssertTimedOutInBackground(
         AlcopsAnalyzerProvisioner provisioner, CapturingLogger logger, string timeoutMessage)
     {
