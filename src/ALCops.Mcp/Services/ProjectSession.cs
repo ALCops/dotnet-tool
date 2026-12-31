@@ -180,8 +180,17 @@ public sealed class ProjectSession : IDisposable
                     _filePathToDocumentId = BuildDocumentIdMap(_documents);
             }
 
-            try { _gate.Release(); }
-            catch (ObjectDisposedException) { }
+            try
+            {
+                // Also after a refresh that stopped halfway: its changes are in the workspace.
+                if (updated + added + removed > 0)
+                    Workspace.OnSourceChanged(ProjectId);
+            }
+            finally
+            {
+                try { _gate.Release(); }
+                catch (ObjectDisposedException) { }
+            }
         }
     }
 

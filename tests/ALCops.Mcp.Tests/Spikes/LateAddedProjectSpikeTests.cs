@@ -78,7 +78,7 @@ public sealed class LateAddedProjectSpikeTests : IDisposable
         Assert.Equal(MissingDependency, await DiagnosticsAsync(consumer));
 
         _workspace.SynchronizeProjectReferences();
-        AssertReferences(consumer, projects: [dependency], symbols: ["Dependency"]);
+        AssertReferences(consumer, projects: [dependency], symbols: []);
         Assert.Empty(await DiagnosticsAsync(consumer));
     }
 
@@ -119,7 +119,7 @@ public sealed class LateAddedProjectSpikeTests : IDisposable
 
         _workspace.SynchronizeProjectReferences();
 
-        AssertReferences(consumer, projects: [dependency], symbols: ["Dependency"]);
+        AssertReferences(consumer, projects: [dependency], symbols: []);
         Assert.Empty(await DiagnosticsAsync(consumer));
         // Only the project that depends on it is compiled again, and it keeps its identity.
         Assert.NotSame(consumerBefore, await CompileAsync(consumer));
@@ -179,9 +179,8 @@ public sealed class LateAddedProjectSpikeTests : IDisposable
         var dependency = await AddAsync(_dependency);
         Assert.Empty(await DiagnosticsAsync(consumer));
 
-        // The project wins over the package, although the symbol reference stays.
         _workspace.SynchronizeProjectReferences();
-        AssertReferences(consumer, projects: [dependency], symbols: ["Dependency"]);
+        AssertReferences(consumer, projects: [dependency], symbols: []);
         Assert.Equal([MissingProcedure], await DiagnosticsAsync(consumer));
     }
 

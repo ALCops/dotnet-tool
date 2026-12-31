@@ -217,7 +217,7 @@ public sealed class AlProjectWorkspaceTests : IDisposable
         var consumer = sessions.Single(s => s.GetProject().Name == "InternalsConsumer");
 
         Assert.Equal("InternalsConsumer", Assert.Single(provider.GetProject().InternalsVisibleToModules).Name);
-        AssertReferences(consumer, projects: [provider], symbols: ["InternalsProvider"]);
+        AssertReferences(consumer, projects: [provider], symbols: []);
         Assert.Empty(await DiagnosticsAsync(consumer));
     }
 
@@ -310,7 +310,7 @@ public sealed class AlProjectWorkspaceTests : IDisposable
         };
 
         var consumer = sessions["DependencyConsumer"];
-        AssertReferences(consumer, projects: [sessions["Dependency"]], symbols: ["Dependency"]);
+        AssertReferences(consumer, projects: [sessions["Dependency"]], symbols: []);
         Assert.Empty(await DiagnosticsAsync(consumer));
         Assert.Empty(await DiagnosticsAsync(sessions["Dependency"]));
     }
@@ -338,8 +338,8 @@ public sealed class AlProjectWorkspaceTests : IDisposable
         }
 
         AssertReferences(sessions[0], projects: [], symbols: []);
-        AssertReferences(sessions[1], projects: [sessions[0]], symbols: ["Dependency"]);
-        AssertReferences(sessions[2], projects: [sessions[1]], symbols: ["DependencyPropagator"]);
+        AssertReferences(sessions[1], projects: [sessions[0]], symbols: []);
+        AssertReferences(sessions[2], projects: [sessions[1]], symbols: []);
         foreach (var session in sessions)
             Assert.Empty(await DiagnosticsAsync(session));
     }
@@ -390,7 +390,28 @@ public sealed class AlProjectWorkspaceTests : IDisposable
             await LoadAsync(dependency);
 
         Assert.Single(session.GetProject().ProjectReferences);
+        Assert.Equal(["Dependency", "DependencyPropagator"], session.GetProject().SymbolReferences.Select(r => r.Name).Order());
         Assert.Empty(await DiagnosticsAsync(session));
+    }
+
+    /// <summary>
+    /// The package in the consumer's cache that depends on the dependency is one of a loaded project, which the
+    /// consumer compiles against instead. So no symbol reference has to stay.
+    /// </summary>
+    [AlCompilerFact]
+    public async Task APackageThatALoadedProjectReplaces_NeedsNoSymbolReference()
+    {
+        var dependencyPath = CopyFixture("Dependency");
+        var consumerPath = await CreateConsumerOfAPackageThatUsesAsync(dependencyPath, "");
+        File.Delete(Path.Combine(consumerPath, "DependencyUserCaller.al"));
+
+        var consumer = await LoadAsync(consumerPath);
+        var dependency = await LoadAsync(dependencyPath);
+        Assert.Contains(consumer.GetProject().SymbolReferences, reference => reference.Name == "Dependency");
+        var middle = await LoadAsync(CopyFixture("DependencyPropagator"));
+
+        AssertReferences(consumer, projects: [dependency, middle], symbols: []);
+        Assert.Empty(await DiagnosticsAsync(consumer));
     }
 
     /// <summary>
@@ -414,6 +435,220 @@ public sealed class AlProjectWorkspaceTests : IDisposable
         await LoadAsync(dependency);
 
         Assert.Empty(await DiagnosticsAsync(session));
+    }
+
+    /// <summary>
+    /// The compiler cannot make symbols of a dependency with such an object, which every edit passes through,
+    /// and reports AL1024 for a symbol reference on it. The consumer uses no package that needs one, so it has
+    /// none, and reports what <c>al compile</c> reports with the last good package of the dependency.
+    /// </summary>
+    [Theory]
+    [InlineData("tableextension 50201 \"Broken\" extends \"Nope\" { }")]
+    [InlineData("pageextension 50201 \"Broken\" extends \"Nope\" { }")]
+    [InlineData("enumextension 50201 \"Broken\" extends \"Nope\" { }")]
+    [InlineData("tableextension 50201 \"Broken\" extends")]
+    public async Task ABrokenExtensionInTheDependency_StaysThere(string brokenExtension)
+    {
+        var dependencyPath = CopyFixture("Dependency");
+        await File.WriteAllTextAsync(Path.Combine(dependencyPath, "Broken.al"), brokenExtension, _cts.Token);
+
+        var consumer = await LoadAsync(CopyFixture("DependencyConsumer"));
+        var dependency = await LoadAsync(dependencyPath);
+
+        AssertReferences(consumer, projects: [dependency], symbols: []);
+        Assert.NotEmpty(await DiagnosticsAsync(dependency));
+        Assert.Empty(await DiagnosticsAsync(consumer));
+
+        File.Delete(Path.Combine(dependencyPath, "Broken.al"));
+
+        Assert.Empty(await DiagnosticsAsync(await LoadAsync(consumer.ProjectPath)));
+        Assert.Empty(await DiagnosticsAsync(dependency));
+    }
+
+    /// <summary>
+    /// The same where the consumer does need the symbols, for a package. The failure reaches it, but not
+    /// longer than the mistake is there, whichever of the two projects the next call is for.
+    /// </summary>
+    [AlCompilerTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ABrokenExtensionInTheDependency_IsForgottenOnceItIsCorrected(bool callForTheDependency)
+    {
+        var dependency = CopyFixture("Dependency");
+        var consumer = await CreateConsumerOfAPackageThatUsesAsync(dependency, "DependencyUser.Use(DependencyTable);");
+        var broken = Path.Combine(dependency, "Broken.al");
+        await File.WriteAllTextAsync(broken, "tableextension 50201 \"Broken\" extends \"Nope\" { }", _cts.Token);
+        await LoadAsync(dependency);
+        var session = await LoadAsync(consumer);
+        // On DevTools 18.x also AL0133 for the call into the package.
+        Assert.Contains(new("", 0, 0, "error", "AL1024"), await DiagnosticsAsync(session));
+
+        File.Delete(broken);
+        await LoadAsync(callForTheDependency ? dependency : consumer);
+
+        Assert.Empty(await DiagnosticsAsync(session));
+    }
+
+    /// <summary>
+    /// The consumer sees the dependency through the package as well, and that view follows an edit too. The
+    /// consumer in the second case is one project further away.
+    /// </summary>
+    [AlCompilerTheory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task AnEditOfTheDependency_ReachesTheConsumerThroughAPackage(bool callForTheDependency, bool throughAPropagator)
+    {
+        var dependency = CopyFixture("Dependency");
+        var consumer = await CreateConsumerOfAPackageThatUsesAsync(
+            dependency, "DependencyTable.Description := DependencyUser.GetMgt().GetNewDescription();");
+        await LoadAsync(dependency);
+        if (throughAPropagator)
+        {
+            // The package has the id of the fixture, so the project between the two gets another one.
+            const string Id = "00000000-0000-0000-0000-0000000000f1";
+            var propagator = CopyFixture("DependencyPropagator");
+            TestAnalyzers.SetAppJson(propagator, "id", $"\"{Id}\"");
+            TestAnalyzers.SetAppJson(propagator, "name", "\"Loaded Propagator\"");
+            TestAnalyzers.SetAppJson(consumer, "dependencies",
+                $"[{DependencyOn(Id, "Loaded Propagator")}, " +
+                $"{DependencyOn("00000000-0000-0000-0000-000000000012", "DependencyPropagator")}]");
+            await LoadAsync(propagator);
+        }
+
+        var session = await LoadAsync(consumer);
+        Assert.Equal([new("DependencyUserCaller.al", 8, 64, "error", "AL0132")], await DiagnosticsAsync(session));
+
+        await ReplaceInFileAsync(dependency, "DependencyMgt.al", "}\n", """
+                procedure GetNewDescription(): Text[100]
+                begin
+                end;
+            }
+
+            """);
+        await LoadAsync(callForTheDependency ? dependency : consumer);
+
+        Assert.Empty(await DiagnosticsAsync(session));
+    }
+
+    /// <summary>
+    /// The project in the middle needs no symbols of its dependency itself. A project that is loaded later
+    /// does, for a package, and gets them through the one in the middle.
+    /// </summary>
+    [AlCompilerFact]
+    public async Task AProjectLoadedLater_BringsTheSymbolReferenceBack()
+    {
+        const string MiddleId = "00000000-0000-0000-0000-0000000000f1";
+        var dependencyPath = CopyFixture("Dependency");
+        var middlePath = CopyFixture("DependencyPropagator");
+        TestAnalyzers.SetAppJson(middlePath, "id", $"\"{MiddleId}\"");
+        TestAnalyzers.SetAppJson(middlePath, "name", "\"Loaded Propagator\"");
+        var consumerPath = await CreateConsumerOfAPackageThatUsesAsync(dependencyPath, "DependencyUser.Use(DependencyTable);");
+        TestAnalyzers.SetAppJson(consumerPath, "dependencies",
+            $"[{DependencyOn(MiddleId, "Loaded Propagator")}, " +
+            $"{DependencyOn("00000000-0000-0000-0000-000000000012", "DependencyPropagator")}]");
+
+        var middle = await LoadAsync(middlePath);
+        var dependency = await LoadAsync(dependencyPath);
+        AssertReferences(middle, projects: [dependency], symbols: []);
+        Assert.Empty(await DiagnosticsAsync(middle));
+
+        var consumer = await LoadAsync(consumerPath);
+
+        AssertReferences(middle, projects: [dependency], symbols: ["Dependency"]);
+        AssertReferences(consumer, projects: [middle], symbols: ["Loaded Propagator", "DependencyPropagator"]);
+        Assert.Empty(await DiagnosticsAsync(consumer));
+        Assert.Empty(await DiagnosticsAsync(middle));
+    }
+
+    /// <summary>
+    /// The load looks in the package cache for packages that use the dependency. Reading them is slow, so it
+    /// happens once per file, and a file that is no package does not fail the load.
+    /// </summary>
+    [AlCompilerFact]
+    public async Task PackageManifests_AreReadOncePerFileAndSkipWhatIsNoPackage()
+    {
+        var dependency = CopyFixture("Dependency");
+        var consumer = CopyFixture("DependencyConsumer");
+        await BuildPackageAsync(dependency, consumer);
+        var cache = Path.Combine(consumer, ".alpackages");
+        await File.WriteAllTextAsync(Path.Combine(cache, "broken.app"), "not a package", _cts.Token);
+        TestAnalyzers.SetAppJson(consumer, "dependencies",
+            $"[{DependencyOn("00000000-0000-0000-0000-000000000006", "Dependency")}, {DependencyOn(Guid.NewGuid().ToString(), "Missing")}]");
+
+        var packages = new PackageManifests();
+        var first = Assert.Single(packages.ReadAll([cache, Path.Combine(cache, "missing")]));
+        Assert.Same(first, Assert.Single(packages.ReadAll([cache])));
+
+        TestAnalyzers.SetAppJson(dependency, "version", "\"1.0.0.10\"");
+        await BuildPackageAsync(dependency, consumer);
+        Assert.Equal(new Version(1, 0, 0, 10), Assert.Single(packages.ReadAll([cache])).AppVersion);
+
+        var loaded = await LoadAsync(dependency);
+        AssertReferences(await LoadAsync(consumer), projects: [loaded], symbols: ["Missing"]);
+    }
+
+    /// <summary>
+    /// A loaded project propagates a package, and the consumer needs no symbol reference on the project to find it.
+    /// </summary>
+    [AlCompilerFact]
+    public async Task APackageThatALoadedDependencyPropagates_IsFound()
+    {
+        var dependency = CopyFixture("Dependency");
+        var propagatorPath = CopyFixture("DependencyPropagator");
+        await BuildPackageAsync(dependency, propagatorPath);
+        var consumerPath = CreatePropagatorConsumer();
+        await BuildPackageAsync(dependency, consumerPath);
+
+        var propagator = await LoadAsync(propagatorPath);
+        var consumer = await LoadAsync(consumerPath);
+
+        AssertReferences(consumer, projects: [propagator], symbols: []);
+        Assert.Empty(await DiagnosticsAsync(consumer));
+    }
+
+    /// <summary>
+    /// The same with a package that uses a type of a loaded dependency of both. It is the propagating project
+    /// that compiles against the package, so that one keeps the symbol reference.
+    /// </summary>
+    [AlCompilerFact]
+    public async Task APackageThatALoadedDependencyPropagates_FindsTheTypesOfALoadedProject()
+    {
+        const string PropagatorId = "00000000-0000-0000-0000-0000000000f1";
+        var dependencyPath = CopyFixture("Dependency");
+        var consumerPath = await CreateConsumerOfAPackageThatUsesAsync(dependencyPath, "DependencyUser.Use(DependencyTable);");
+        TestAnalyzers.SetAppJson(consumerPath, "dependencies",
+            $"[{DependencyOn("00000000-0000-0000-0000-000000000006", "Dependency")}, {DependencyOn(PropagatorId, "Loaded Propagator")}]");
+        var propagatorPath = CopyFixture("DependencyPropagator");
+        TestAnalyzers.SetAppJson(propagatorPath, "id", $"\"{PropagatorId}\"");
+        TestAnalyzers.SetAppJson(propagatorPath, "name", "\"Loaded Propagator\"");
+        TestAnalyzers.SetAppJson(propagatorPath, "dependencies",
+            $"[{DependencyOn("00000000-0000-0000-0000-000000000006", "Dependency")}, " +
+            $"{DependencyOn("00000000-0000-0000-0000-000000000012", "DependencyPropagator")}]");
+        await ReplaceInFileAsync(propagatorPath, "PropagatorMgt.al", "50300 \"Propagator Mgt.\"", "50310 \"Loaded Propagator Mgt.\"");
+        TestAnalyzers.CopyDirectory(Path.Combine(consumerPath, ".alpackages"), Path.Combine(propagatorPath, ".alpackages"));
+
+        var dependency = await LoadAsync(dependencyPath);
+        var propagator = await LoadAsync(propagatorPath);
+        var consumer = await LoadAsync(consumerPath);
+
+        AssertReferences(consumer, projects: [dependency, propagator], symbols: []);
+        AssertReferences(propagator, projects: [dependency], symbols: ["Dependency", "DependencyPropagator"]);
+        Assert.Empty(await DiagnosticsAsync(propagator));
+        Assert.Empty(await DiagnosticsAsync(consumer));
+
+        await ReplaceInFileAsync(dependencyPath, "DependencyMgt.al", "}\n", """
+                procedure GetNewDescription(): Text[100]
+                begin
+                end;
+            }
+
+            """);
+        await ReplaceInFileAsync(consumerPath, "DependencyUserCaller.al",
+            "DependencyUser.Use(DependencyTable);", "DependencyTable.Description := DependencyUser.GetMgt().GetNewDescription();");
+        await LoadAsync(dependencyPath);
+        Assert.Empty(await DiagnosticsAsync(await LoadAsync(consumerPath)));
     }
 
     /// <summary>
@@ -460,7 +695,7 @@ public sealed class AlProjectWorkspaceTests : IDisposable
         var consumer = await LoadAsync(consumerPath);
         var dependency = await LoadAsync(CopyFixture("Dependency"));
 
-        AssertReferences(consumer, projects: [dependency], symbols: ["Dependency"]);
+        AssertReferences(consumer, projects: [dependency], symbols: []);
         Assert.Empty(await DiagnosticsAsync(consumer));
     }
 
@@ -492,7 +727,7 @@ public sealed class AlProjectWorkspaceTests : IDisposable
         Assert.Same(consumer, await LoadAsync(consumer.ProjectPath));
 
         TestAnalyzers.SetAppJson(dependency, "dependencies", "[]");
-        AssertReferences(middle, projects: [await LoadAsync(dependency)], symbols: ["Dependency"]);
+        AssertReferences(middle, projects: [await LoadAsync(dependency)], symbols: []);
         Assert.Empty(await DiagnosticsAsync(consumer));
     }
 
@@ -545,7 +780,7 @@ public sealed class AlProjectWorkspaceTests : IDisposable
         AssertTellsWhichAppJsonToEdit(refused);
         Assert.Same(solution, consumer.Workspace.CurrentSolution);
         Assert.Same(first, await LoadAsync(first.ProjectPath));
-        AssertReferences(consumer, projects: [first], symbols: ["Dependency"]);
+        AssertReferences(consumer, projects: [first], symbols: []);
         Assert.Empty(await DiagnosticsAsync(consumer));
     }
 
@@ -577,7 +812,7 @@ public sealed class AlProjectWorkspaceTests : IDisposable
         await BuildPackageAsync(CopyFixture("Dependency"), middlePath);
         var middle = await LoadAsync(middlePath);
         var consumer = await LoadAsync(CreatePropagatorConsumer());
-        AssertReferences(consumer, projects: [middle], symbols: ["DependencyPropagator"]);
+        AssertReferences(consumer, projects: [middle], symbols: []);
 
         await consumer.GetCompilationAsync(_cts.Token);
         Directory.Delete(Path.Combine(middlePath, ".alpackages"), recursive: true);
