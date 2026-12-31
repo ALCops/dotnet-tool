@@ -227,16 +227,19 @@ jobs:
           echo "Downloading BC DevTools v${VERSION}..."
           mkdir -p "$TEMP_DIR/bcdevtools"
           curl -sL "https://api.nuget.org/v3-flatcontainer/${PACKAGE}/${VERSION}/${PACKAGE}.${VERSION}.nupkg" -o "$TEMP_DIR/bcdevtools.nupkg"
+          # A folder this version does not have is fine (unzip ends with 11, nothing matched); any
+          # other failure stops the step here.
+          extract() { unzip "$@" || [ $? -eq 11 ]; }
           # Flat extraction for the three DLLs hot-swapped into the test binary.
           # Package layout varies across versions; later extractions overwrite earlier ones (-o),
           # so net10.0 wins when both exist.
-          unzip -joq "$TEMP_DIR/bcdevtools.nupkg" "tools/net8.0/any/*.dll" -d "$TEMP_DIR/bcdevtools/" 2>/dev/null || true
-          unzip -joq "$TEMP_DIR/bcdevtools.nupkg" "tools/net10.0/any/*.dll" -d "$TEMP_DIR/bcdevtools/" 2>/dev/null || true
-          unzip -joq "$TEMP_DIR/bcdevtools.nupkg" "lib/net8.0/*.dll" -d "$TEMP_DIR/bcdevtools/" 2>/dev/null || true
-          unzip -joq "$TEMP_DIR/bcdevtools.nupkg" "lib/net10.0/*.dll" -d "$TEMP_DIR/bcdevtools/" 2>/dev/null || true
+          extract -joq "$TEMP_DIR/bcdevtools.nupkg" "tools/net8.0/any/*.dll" -d "$TEMP_DIR/bcdevtools/"
+          extract -joq "$TEMP_DIR/bcdevtools.nupkg" "tools/net10.0/any/*.dll" -d "$TEMP_DIR/bcdevtools/"
+          extract -joq "$TEMP_DIR/bcdevtools.nupkg" "lib/net8.0/*.dll" -d "$TEMP_DIR/bcdevtools/"
+          extract -joq "$TEMP_DIR/bcdevtools.nupkg" "lib/net10.0/*.dll" -d "$TEMP_DIR/bcdevtools/"
           # Full extraction with directory structure: almcp needs all sibling files (runtimeconfig,
           # deps.json) to launch via `dotnet almcp.dll`. BCDEVELOPMENTTOOLSPATH points here.
-          unzip -qo "$TEMP_DIR/bcdevtools.nupkg" "tools/net10.0/any/*" -d "$TEMP_DIR/bcdevtools-full" 2>/dev/null || true
+          extract -qo "$TEMP_DIR/bcdevtools.nupkg" "tools/net10.0/any/*" -d "$TEMP_DIR/bcdevtools-full"
           if [ -d "$TEMP_DIR/bcdevtools-full/tools/net10.0/any" ]; then
             echo "BCDEVTOOLS_FULL=$TEMP_DIR/bcdevtools-full/tools/net10.0/any" >> "$GITHUB_ENV"
             echo "Full payload extracted: $(ls "$TEMP_DIR/bcdevtools-full/tools/net10.0/any/" | wc -l) files"
