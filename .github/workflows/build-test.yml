@@ -68,17 +68,21 @@ jobs:
           PACKAGE="microsoft.dynamics.businesscentral.development.tools"
           URL="https://api.nuget.org/v3-flatcontainer/${PACKAGE}/index.json"
           # Every job waits for this list, so a transient failure is retried, with the options of
-          # the package download in the matrix steps below (explained there).
+          # the package download in the matrix steps below (explained there). Into a file and not
+          # $(...): curl empties the file before a retry, but cannot take back what it already wrote
+          # to a pipe, so an attempt that broke off would leave its part in front of the full list.
+          VERSIONS_FILE="$RUNNER_TEMP/versions.json"
           CURL_EXIT=0
-          VERSIONS_JSON=$(curl --fail --silent --show-error --location \
+          curl --fail --silent --show-error --location \
             --retry 5 --retry-all-errors --retry-delay 2 --retry-max-time 120 \
-            --connect-timeout 30 --speed-limit 10240 --speed-time 30 "$URL") || CURL_EXIT=$?
+            --connect-timeout 30 --speed-limit 10240 --speed-time 30 \
+            -o "$VERSIONS_FILE" "$URL" || CURL_EXIT=$?
           if [ "$CURL_EXIT" -ne 0 ]; then
             echo "::error::The BC DevTools version list could not be read from $URL (curl exit $CURL_EXIT)"
             exit 1
           fi
 
-          MATRIX=$(echo "$VERSIONS_JSON" | python3 -c "
+          MATRIX=$(python3 -c "
           import json, os, sys
 
           data = json.load(sys.stdin)
@@ -121,7 +125,7 @@ jobs:
           print('matrix-macos=' + (legs(macos) if macos else ''))
           print(f'lowest-version={lowest}')
           print(f'Versions: {len(stable)} stable, {len(upcoming_betas)} upcoming prerelease; floor {lowest}', file=sys.stderr)
-          ")
+          " < "$VERSIONS_FILE")
 
           echo "$MATRIX" >> "$GITHUB_OUTPUT"
 
@@ -408,9 +412,12 @@ jobs:
               return summary is not None and summary.get('outcome') == 'Completed'
 
           failed = [leg for name, leg in prereleases.items() if name in present and not passed(present[name])]
+          absent = [leg for name, leg in prereleases.items() if name not in present]
           text = f'{len(prereleases)} legs, {len(failed)} with failing tests' + (f' ({", ".join(failed)})' if failed else '')
+          if absent:
+              text += f', {len(absent)} without a result file ({", ".join(absent)})'
           print(f'DevTools prereleases (informational): {text}')
-          if failed:
+          if failed or absent:
               print(f'::warning::DevTools prereleases (informational): {text}')
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
               output.write(f'prerelease={text}\n')
