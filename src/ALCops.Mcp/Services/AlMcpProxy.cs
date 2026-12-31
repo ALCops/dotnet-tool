@@ -257,8 +257,9 @@ public sealed class AlMcpProxy : IAsyncDisposable
             }
             catch (Exception retryEx)
             {
-                await InvalidateClientAsync(client);
-                return LogAndError(toolName, retryEx);
+                var error = LogAndError(toolName, retryEx);
+                await InvalidateClientAsync(client, cancellationToken);
+                return error;
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -268,8 +269,10 @@ public sealed class AlMcpProxy : IAsyncDisposable
         catch (Exception ex)
         {
             // Could have reached the server — never retry. Drop the client so the next call reconnects.
-            await InvalidateClientAsync(client);
-            return LogAndError(toolName, ex);
+            // Logged first, because a cancellation while the old session ends would hide the failure.
+            var error = LogAndError(toolName, ex);
+            await InvalidateClientAsync(client, cancellationToken);
+            return error;
         }
     }
 
@@ -356,11 +359,9 @@ public sealed class AlMcpProxy : IAsyncDisposable
 
             // Everyone else who needs a client waits at the gate meanwhile, and an almcp that no longer answers
             // would keep the DELETE of the old session open for the HTTP timeout of 100 seconds.
-            var goodbye = DisposeClientAsync(stale);
-            await goodbye.WaitAsync(ShutdownGracePeriod, cancellationToken)
-                .ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            var ended = await TryEndSessionAsync(stale, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
-            if (!goodbye.IsCompleted)
+            if (!ended)
                 _logger.LogWarning("almcp did not end its old MCP session in time; reconnecting anyway.");
 
             return _client = await CreateHttpClient(cancellationToken);
@@ -371,22 +372,29 @@ public sealed class AlMcpProxy : IAsyncDisposable
         }
     }
 
-    private async Task InvalidateClientAsync(McpClient failed)
+    private async Task InvalidateClientAsync(McpClient failed, CancellationToken cancellationToken)
     {
-        await _clientGate.WaitAsync();
-        try
-        {
-            if (!ReferenceEquals(_client, failed))
-                return;
+        // Not behind the gate: a caller that is reconnecting can hold that for long, and a cancelled call must
+        // still drop its client.
+        if (Interlocked.CompareExchange(ref _client, null, failed) != failed)
+            return;
 
-            _client = null;
-        }
-        finally
-        {
-            _clientGate.Release();
-        }
+        var ended = await TryEndSessionAsync(failed, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!ended)
+            _logger.LogWarning("almcp did not end its failed MCP session in time; not waiting any longer.");
+    }
 
-        await DisposeClientAsync(failed);
+    /// <summary>
+    /// Waits for the session to end, but no longer than <see cref="ShutdownGracePeriod"/> or until
+    /// <paramref name="cancellationToken"/> is cancelled. False when it has not ended by then; never throws.
+    /// </summary>
+    private async Task<bool> TryEndSessionAsync(McpClient client, CancellationToken cancellationToken)
+    {
+        var goodbye = DisposeClientAsync(client);
+        await goodbye.WaitAsync(ShutdownGracePeriod, cancellationToken)
+            .ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        return goodbye.IsCompleted;
     }
 
     private async Task DisposeClientAsync(McpClient client)
@@ -493,12 +501,10 @@ public sealed class AlMcpProxy : IAsyncDisposable
         // Before the child is killed, so the session ends with a DELETE rather than by process death.
         if (_client is not null)
         {
-            var goodbye = DisposeClientAsync(_client);
+            var goodbye = TryEndSessionAsync(_client, cancellationToken);
             _client = null;
 
-            await goodbye.WaitAsync(ShutdownGracePeriod, cancellationToken)
-                .ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-            if (!goodbye.IsCompleted)
+            if (!await goodbye)
                 _logger.LogWarning("almcp did not end its MCP session in time; stopping it anyway.");
         }
 
