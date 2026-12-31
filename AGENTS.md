@@ -60,6 +60,8 @@ A plain `PackageReference` is impossible: as of 17.0 the `Microsoft.Dynamics.Bus
 
 At runtime `BcToolsLocator` finds the DLLs in the user's own toolchain. The DevTools themselves are never downloaded at runtime; only ALCops' own analyzers are provisioned from NuGet (see below).
 
+The DevTools folder also ships older copies of the MCP SDK; `OwnAssembliesTests` pins that the tool's own copies win (D19) by running the built tool as a process, with the startup hook `tests/ALCops.Mcp.LoadProbe/` reporting where each assembly was loaded from.
+
 ## Architecture
 
 An MCP (Model Context Protocol) server packaged as a .NET 10 global tool (`alcops-mcp`), served over stdio JSON-RPC.
