@@ -61,6 +61,8 @@ public sealed class ApplyFixThenCompileTests(ApplyFixAlMcpFixture fixture, ITest
         var beforeDiagnostics = CompileDiagnosticsParser.Parse(before).Diagnostics;
         Assert.Single(beforeDiagnostics, d => d.Code == FixedCompile.FixedRule);
         Assert.Single(beforeDiagnostics, FixedCompile.IsSurvivor);
+        // An analyzer that throws: a dependency missing from almcp's --codeanalyzers list (#71).
+        Assert.DoesNotContain(beforeDiagnostics, d => d.Code == "AD0001");
 
         // 2. Apply the fix (same path as ApplyFixToolTests.ApplyFix_WritesModifiedContentToDisk)
         using var sessionManager = new ProjectSessionManager(new ProjectLoader());

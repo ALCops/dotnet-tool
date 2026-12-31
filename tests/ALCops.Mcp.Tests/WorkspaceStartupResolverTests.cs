@@ -11,6 +11,8 @@ namespace ALCops.Mcp.Tests;
 /// </summary>
 public sealed class WorkspaceStartupResolverTests : IDisposable
 {
+    private const string AnalyzersCommonDll = "Microsoft.Dynamics.Nav.Analyzers.Common.dll";
+
     private readonly string _root = Path.Combine(Path.GetTempPath(), $"alcops-startup-test-{Guid.NewGuid():N}");
 
     public void Dispose()
@@ -130,6 +132,11 @@ public sealed class WorkspaceStartupResolverTests : IDisposable
                 Path.Combine(AppContext.BaseDirectory, "ALCops.Common.dll"),
                 analyzers);
 
+            // No cop references this one itself: ALCops.Common does (#71).
+            Assert.Contains(
+                Path.Combine(AppContext.BaseDirectory, AnalyzersCommonDll),
+                analyzers);
+
             // The fixture's custom.ruleset.json sets LC0020 to None — al_compile must see it too,
             // otherwise al_compile would report a diagnostic get_fixes refuses to fix.
             Assert.Equal(Path.Combine(project, "custom.ruleset.json"), ValueOf(args, "--rulesetpath"));
@@ -138,6 +145,31 @@ public sealed class WorkspaceStartupResolverTests : IDisposable
         {
             Directory.Delete(project, recursive: true);
         }
+    }
+
+    [Fact]
+    public void BuildAlMcpArgs_DependencyNotBesideTheAnalyzer_ComesFromTheDevTools()
+    {
+        // The layout the provisioner makes: the ALCops package has no Microsoft DLLs, so its folder
+        // holds ALCops.Common.dll but not the DevTools assembly that one references (#71).
+        var analyzerFolder = Path.Combine(_root, "provisioned");
+        Directory.CreateDirectory(analyzerFolder);
+        foreach (var name in new[] { "ALCops.LinterCop.dll", "ALCops.Common.dll" })
+            File.Copy(Path.Combine(AppContext.BaseDirectory, name), Path.Combine(analyzerFolder, name));
+
+        var project = CreateProject("App");
+        Directory.CreateDirectory(Path.Combine(project, ".vscode"));
+        File.WriteAllText(
+            Path.Combine(project, ".vscode", "settings.json"),
+            """{ "al.codeAnalyzers": ["../provisioned/ALCops.LinterCop.dll"] }""");
+
+        var analyzers = ValueOf(CreateResolver(project).BuildAlMcpArgs([]), "--codeanalyzers")!.Split(';');
+
+        Assert.Equal(Path.Combine(analyzerFolder, "ALCops.LinterCop.dll"), analyzers[0]);
+        Assert.Contains(Path.Combine(analyzerFolder, "ALCops.Common.dll"), analyzers);
+        Assert.Contains(Path.Combine(TestAnalyzers.ToolsLocator.AnalyzerFolder, AnalyzersCommonDll), analyzers);
+        // The DevTools folder only fills gaps: a second copy of a DLL found beside the analyzer is not added.
+        Assert.Single(analyzers, a => Path.GetFileName(a) == "ALCops.Common.dll");
     }
 
     [Fact]

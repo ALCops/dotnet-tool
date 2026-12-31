@@ -69,6 +69,12 @@ public sealed class ExternalAnalyzerLoader
         }
     }
 
+    /// <summary>The full path of a DLL in the DevTools folders, or <c>null</c> when they do not have it.</summary>
+    internal string? FindInDevTools(string dllFileName) =>
+        new[] { _toolsLocator.AnalyzerFolder, _toolsLocator.ToolsDirectory }
+            .Select(folder => Path.GetFullPath(Path.Combine(folder, dllFileName)))
+            .FirstOrDefault(File.Exists);
+
     private string? ResolveFromToolsOrProject(string dllFileName, string projectPath)
     {
         var candidate = Path.Combine(_toolsLocator.AnalyzerFolder, dllFileName);

@@ -241,6 +241,8 @@ public sealed class AnalyzeToolIntegrationTests(AnalyzeAlMcpFixture fixture, ITe
         var result = await RunAnalyze();
 
         Assert.NotEmpty(result.Diagnostics);
+        // An analyzer that throws: a dependency missing from almcp's --codeanalyzers list (#71).
+        Assert.DoesNotContain(result.Diagnostics, d => d.Id == "AD0001");
         var located = result.Diagnostics.Where(d => d.FilePath is not null).ToList();
         Assert.NotEmpty(located);
         Assert.All(located, d =>
