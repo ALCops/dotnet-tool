@@ -133,7 +133,10 @@ jobs:
         with:
           name: test-build-${{ matrix.os }}
           path: tests/ALCops.Mcp.Tests/bin/Release/net10.0/
-          retention-days: 1
+          # As long as the result files, so "rerun the failed jobs" works for 7 days. After that,
+          # rerun all jobs: the results of the legs that passed are gone too, and the check that
+          # every leg has a result file needs them.
+          retention-days: 7
 
       - name: Test
         run: dotnet test --configuration Release --no-build --logger "trx;LogFileName=results-floor-${{ matrix.os }}.trx"

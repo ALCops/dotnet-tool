@@ -9,8 +9,10 @@ on:
       - "release/**"
     types: [opened, synchronize, reopened, ready_for_review]
 
-# A new push supersedes the run for the previous commit. test-report.yml does not report the
-# cancelled run: it skips every run for a commit the pull request has moved past.
+# A new push supersedes the run for the previous commit. For a pull request from this
+# repository, test-report.yml skips the cancelled run, because the pull request has moved past
+# its commit. It cannot tell for a fork: a cancelled run that has results is reported there, on
+# its own older commit.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
   cancel-in-progress: true
