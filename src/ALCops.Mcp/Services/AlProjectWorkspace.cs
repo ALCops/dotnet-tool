@@ -73,7 +73,7 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
     /// <summary>
     /// Adds the project, its documents included, in one step under the workspace's own lock. Not
     /// <see cref="Workspace.TryApplyChanges"/>, which refuses a solution that another project's add or
-    /// refresh has overtaken. Its dependencies stay symbol references until
+    /// refresh has overtaken. It references no other project until
     /// <see cref="SynchronizeProjectReferences"/>. One add at a time: the caller has the gate.
     /// </summary>
     /// <exception cref="ProjectConflictException">
@@ -87,43 +87,48 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
     }
 
     /// <summary>
-    /// Makes a project reference of every symbol reference that a loaded project satisfies, by app ID and
+    /// Adds a project reference for every symbol reference that a loaded project satisfies, by app ID and
     /// version, so that the project compiles against the source and no longer against a package. The
     /// compiler's workspace never does this itself, so it has to run after every add. Does nothing when
     /// there is nothing to connect. One call at a time, as for <see cref="AddProject"/>; a refresh may run
     /// meanwhile.
+    /// <para>
+    /// The symbol reference stays. The project wins over it, and the compiler also needs it: a package that
+    /// uses a type of the dependency finds that type only among the consumer's symbol references.
+    /// </para>
     /// </summary>
     /// <exception cref="InvalidOperationException">The references would make a cycle. Nothing is changed.</exception>
     public void SynchronizeProjectReferences()
     {
         var solution = CurrentSolution;
-        var satisfied = (
+        var added = (
             from project in solution.Projects
-            from symbol in project.SymbolReferences
             from target in solution.Projects
-            where target.Id != project.Id && IsSatisfiedBy(symbol, target)
-            select (Project: project, Symbol: symbol, Target: target)).ToList();
-
-        // app.json can name one dependency twice, with two versions.
-        var added = satisfied
-            .DistinctBy(s => (s.Project.Id, s.Target.Id))
-            .Where(s => s.Project.ProjectReferences.All(r => r.ProjectId != s.Target.Id))
-            .Select(s => (s.Project, s.Target, Reference: new ProjectReference(s.Target.Id, s.Target.FilePath!)))
-            .ToList();
+            where target.Id != project.Id
+                && project.SymbolReferences.Any(symbol => IsSatisfiedBy(symbol, target))
+                && project.ProjectReferences.All(reference => reference.ProjectId != target.Id)
+            select (Project: project, Target: target, Reference: new ProjectReference(target.Id, target.FilePath!))).ToList();
 
         // Looks for a cycle in the references together, before the first one is applied.
         _ = added.Aggregate(solution, (fork, a) => fork.AddProjectReference(a.Project.Id, a.Reference));
 
-        // Not TryApplyChanges, for the same reason as in AddProject. In between, a project has both
-        // references, and then the project wins over the package.
+        // Not TryApplyChanges, for the same reason as in AddProject.
         foreach (var (project, target, reference) in added)
         {
             OnProjectReferenceAdded(project.Id, reference);
             Console.Error.WriteLine($"{FolderOf(project)} now compiles against the source of {target.Name} in {FolderOf(target)}.");
         }
 
-        foreach (var (project, symbol, _) in satisfied)
-            OnSymbolReferenceRemoved(project.Id, symbol);
+        // A project that was compiled before keeps what it found for its symbol references, so also the error
+        // for the package that the loaded project now replaces. Setting the same package cache makes it look
+        // again. The projects that depend on it have kept what it propagates.
+        var graph = CurrentSolution.GetProjectDependencyGraph();
+        var stale = added
+            .SelectMany(a => graph.GetProjectsThatTransitivelyDependOnThisProject(a.Project.Id).Prepend(a.Project.Id))
+            .Distinct()
+            .ToList();
+        foreach (var id in stale)
+            OnPackageCachePathsChanged(id, CurrentSolution.GetProject(id)!.PackageCachePaths);
     }
 
     private static bool IsSatisfiedBy(SymbolReferenceSpecification symbol, Project project) =>
@@ -185,9 +190,7 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
 
             path.Add(project);
             if (project.SymbolReferences.Any(r => HasAppId(added.ProjectDefinition, r.AppId))
-                || project.ProjectReferences.Select(r => solution.GetProject(r.ProjectId)!)
-                    .Concat(Loaded(project.SymbolReferences))
-                    .Any(LeadsBack))
+                || Loaded(project.SymbolReferences).Any(LeadsBack))
             {
                 return true;
             }
