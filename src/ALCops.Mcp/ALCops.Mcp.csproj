@@ -2,9 +2,6 @@
     <PropertyGroup>
         <OutputType>Exe</OutputType>
         <TargetFramework>net10.0</TargetFramework>
-        <ImplicitUsings>enable</ImplicitUsings>
-        <LangVersion>Latest</LangVersion>
-        <Nullable>enable</Nullable>
 
         <!-- BC DevTools compile floor. Deliberately the lowest supported stable release: the server
              is compiled against the oldest SDK it must support and runs against whatever newer SDK
@@ -21,6 +18,8 @@
         <!-- Dotnet tool packaging -->
         <PackAsTool>true</PackAsTool>
         <ToolCommandName>alcops-mcp</ToolCommandName>
+        <!-- The XML doc file exists for IDE0005 only (Directory.Build.props); keep it out of the package. -->
+        <PublishDocumentationFile>false</PublishDocumentationFile>
         <PackageId>ALCops.Mcp</PackageId>
         <Title>ALCops MCP Server</Title>
         <Description>MCP server providing AL code analysis tools for AI assistants.</Description>
@@ -38,9 +37,9 @@
     </ItemGroup>
 
     <ItemGroup>
-        <PackageReference Include="ModelContextProtocol" Version="0.9.0-preview.2" />
-        <PackageReference Include="Microsoft.Extensions.Hosting" Version="9.0.0" />
-        <PackageReference Include="System.Composition.AttributedModel" Version="8.0.0" />
+        <PackageReference Include="ModelContextProtocol" />
+        <PackageReference Include="Microsoft.Extensions.Hosting" />
+        <PackageReference Include="System.Composition.AttributedModel" />
     </ItemGroup>
 
     <!-- BC DevTools: restored into the global packages folder but never referenced as a package.

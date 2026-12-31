@@ -1,0 +1,37 @@
+<Project>
+    <!--
+        Shared build settings for every project in the repo, taken from ALCops/Analyzers.
+        Per-project csproj files keep only what differs: TargetFramework, BC DevTools references, tool packaging.
+        The differences from the Analyzers file are marked "Differs from Analyzers".
+    -->
+    <PropertyGroup>
+        <LangVersion>latest</LangVersion>
+        <Nullable>enable</Nullable>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <GenerateFullPaths>true</GenerateFullPaths>
+
+        <!-- Differs from Analyzers, which lists single compiler warnings in WarningsAsErrors: here every warning
+             (compiler, .NET analyzers, Roslynator, xunit.analyzers) fails the build. CodeAnalysisTreatWarningsAsErrors
+             below covers only the CA rules. -->
+        <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+        <!-- A newly published advisory for a pinned package must not turn an unrelated pull request red. -->
+        <WarningsNotAsErrors>$(WarningsNotAsErrors);NU1901;NU1902;NU1903;NU1904</WarningsNotAsErrors>
+    </PropertyGroup>
+
+    <!-- Static analysis: every analyzer warning is an error. Exceptions (suppressions) live in .editorconfig, never here. -->
+    <PropertyGroup>
+        <EnableNETAnalyzers>true</EnableNETAnalyzers>
+        <AnalysisLevel>latest-recommended</AnalysisLevel>
+        <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+        <CodeAnalysisTreatWarningsAsErrors>true</CodeAnalysisTreatWarningsAsErrors>
+
+        <!-- IDE0005 (unused usings) only reports during build when XML doc generation is on; CS1591 is silenced in .editorconfig. -->
+        <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    </PropertyGroup>
+
+    <!-- PrivateAssets="all" keeps analyzer packages out of the packed tool. -->
+    <ItemGroup>
+        <PackageReference Include="Microsoft.CodeAnalysis.Analyzers" PrivateAssets="all" />
+        <PackageReference Include="Roslynator.Analyzers" PrivateAssets="all" />
+    </ItemGroup>
+</Project>
