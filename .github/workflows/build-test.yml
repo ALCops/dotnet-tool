@@ -1,9 +1,11 @@
 name: Build and Test
 
 # Reusable: build and test at the lowest supported BC DevTools version on Ubuntu, Windows
-# and macOS, then run the prebuilt Ubuntu test binary against every newer DevTools version
-# with the three DevTools DLLs hot-swapped (the compatibility matrix). The formatting is
-# verified in a job of its own.
+# and macOS, then run the prebuilt test binary against every supported DevTools version with
+# the three DevTools DLLs hot-swapped (the compatibility matrix). The matrix runs on the
+# operating systems in matrix-os, each with the test binary its own floor leg built: Ubuntu
+# only by default (pull requests), all three in the weekly run. The formatting is verified in
+# a job of its own.
 
 on:
   workflow_call:
@@ -18,9 +20,14 @@ on:
         required: false
         type: boolean
         default: false
+      matrix-os:
+        description: "The operating systems of the version matrix, a JSON list of runner labels that have a floor leg (ubuntu-latest, windows-latest, macos-latest); macos-latest only next to another one"
+        required: false
+        type: string
+        default: '["ubuntu-latest"]'
     outputs:
       matrix:
-        description: "The test matrix JSON"
+        description: "The version matrix JSON, without the macOS legs"
         value: ${{ jobs.setup.outputs.matrix }}
       lowest-version:
         description: "The lowest stable BC DevTools version (the compile floor)"
@@ -43,18 +50,22 @@ jobs:
     name: Setup test matrix
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
+      matrix-macos: ${{ steps.matrix.outputs.matrix-macos }}
       lowest-version: ${{ steps.matrix.outputs.lowest-version }}
 
     steps:
       - name: Query NuGet for the BC DevTools versions
         id: matrix
         shell: bash
+        env:
+          # The fallback is for a direct workflow_dispatch, which has no inputs.
+          MATRIX_OS: ${{ inputs.matrix-os || '["ubuntu-latest"]' }}
         run: |
           PACKAGE="microsoft.dynamics.businesscentral.development.tools"
           VERSIONS_JSON=$(curl -sf "https://api.nuget.org/v3-flatcontainer/${PACKAGE}/index.json")
 
           MATRIX=$(echo "$VERSIONS_JSON" | python3 -c "
-          import sys, json
+          import json, os, sys
 
           data = json.load(sys.stdin)
           all_versions = data['versions']
@@ -81,14 +92,18 @@ jobs:
           # Lowest stable version is used for compilation
           lowest = stable[0] if stable else (versions[0] if versions else '')
 
-          matrix = {'include': [{'version': v} for v in versions]}
-          print(f'matrix={json.dumps(matrix)}')
+          # Every version on every operating system. The macOS legs are a matrix of their own
+          # (empty when not asked for), because they need the test build of another job.
+          systems = json.loads(os.environ['MATRIX_OS'])
+          macos = [o for o in systems if o.startswith('macos')]
+          others = [o for o in systems if o not in macos]
+          print('matrix=' + json.dumps({'version': versions, 'os': others}))
+          print('matrix-macos=' + (json.dumps({'version': versions, 'os': macos}) if macos else ''))
           print(f'lowest-version={lowest}')
           print(f'Versions: {len(stable)} stable, {len(upcoming_betas)} upcoming prerelease; floor {lowest}', file=sys.stderr)
           ")
 
-          echo "$MATRIX" | head -1 >> "$GITHUB_OUTPUT"
-          echo "$MATRIX" | tail -1 >> "$GITHUB_OUTPUT"
+          echo "$MATRIX" >> "$GITHUB_OUTPUT"
 
   build:
     name: Build and test at the floor (${{ matrix.os }})
@@ -113,6 +128,15 @@ jobs:
       - name: Build against BC DevTools v${{ needs.setup.outputs.lowest-version }} (lowest stable)
         run: dotnet build --configuration Release -p:BcDevToolsVersion=${{ needs.setup.outputs.lowest-version }}
 
+      # Before the tests, so a failing test at the macOS floor (informational) does not take the
+      # macOS legs of the version matrix with it.
+      - name: Upload the test build for the version matrix
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-build-${{ matrix.os }}
+          path: tests/ALCops.Mcp.Tests/bin/Release/net10.0/
+          retention-days: 1
+
       - name: Test
         run: dotnet test --configuration Release --no-build --logger "trx;LogFileName=results-floor-${{ matrix.os }}.trx"
 
@@ -123,14 +147,6 @@ jobs:
           name: test-results-floor-${{ matrix.os }}
           path: "**/*.trx"
           retention-days: 7
-
-      - name: Upload the test build for the version matrix
-        if: matrix.os == 'ubuntu-latest'
-        uses: actions/upload-artifact@v4
-        with:
-          name: test-build
-          path: tests/ALCops.Mcp.Tests/bin/Release/net10.0/
-          retention-days: 1
 
   # A job of its own, and not a dependency of the version matrix, so a formatting error turns
   # the verdict red without hiding any test result.
@@ -172,9 +188,11 @@ jobs:
 
     steps: *floor-steps
 
+  # The version matrix on Ubuntu, and on Windows when matrix-os asks for it.
   test:
-    runs-on: ubuntu-latest
-    name: "Test (v${{ matrix.version }})"
+    runs-on: ${{ matrix.os }}
+    # The operating system is in the name when it is not Ubuntu, the one a pull request runs.
+    name: "Test (v${{ matrix.version }}${{ matrix.os != 'ubuntu-latest' && format(', {0}', matrix.os) || '' }})"
     needs: [setup, build]
     # The matrix is informational until WP02 settles it: a new prerelease that breaks a test
     # shows in the test report, and does not block the floor legs above.
@@ -184,7 +202,7 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.setup.outputs.matrix) }}
 
-    steps:
+    steps: &matrix-steps
       - name: Setup .NET SDK
         uses: actions/setup-dotnet@v4
         with:
@@ -193,43 +211,53 @@ jobs:
       - name: Download test build
         uses: actions/download-artifact@v4
         with:
-          name: test-build
+          name: test-build-${{ matrix.os }}
           path: test-build
 
       - name: Download BC DevTools v${{ matrix.version }}
+        shell: bash
         run: |
           PACKAGE="microsoft.dynamics.businesscentral.development.tools"
           VERSION="${{ matrix.version }}"
+          # On Windows (Git Bash) a D:/... path, which the shell tools and .NET both understand;
+          # /tmp would mean something else to .NET.
+          TEMP_DIR="$RUNNER_TEMP"
+          if command -v cygpath > /dev/null; then TEMP_DIR=$(cygpath -m "$RUNNER_TEMP"); fi
+          echo "BCDEVTOOLS_DLLS=$TEMP_DIR/bcdevtools" >> "$GITHUB_ENV"
           echo "Downloading BC DevTools v${VERSION}..."
-          mkdir -p /tmp/bcdevtools
-          curl -sL "https://api.nuget.org/v3-flatcontainer/${PACKAGE}/${VERSION}/${PACKAGE}.${VERSION}.nupkg" -o /tmp/bcdevtools.nupkg
+          mkdir -p "$TEMP_DIR/bcdevtools"
+          curl -sL "https://api.nuget.org/v3-flatcontainer/${PACKAGE}/${VERSION}/${PACKAGE}.${VERSION}.nupkg" -o "$TEMP_DIR/bcdevtools.nupkg"
+          # 7z and not unzip, which the Windows runner does not have. A folder this version does not
+          # have is no error for 7z (nothing to extract); a broken package stops the step.
           # Flat extraction for the three DLLs hot-swapped into the test binary.
-          # Package layout varies across versions; later extractions overwrite earlier ones (-o),
+          # Package layout varies across versions; later extractions overwrite earlier ones (-y),
           # so net10.0 wins when both exist.
-          unzip -joq /tmp/bcdevtools.nupkg "tools/net8.0/any/*.dll" -d /tmp/bcdevtools/ 2>/dev/null || true
-          unzip -joq /tmp/bcdevtools.nupkg "tools/net10.0/any/*.dll" -d /tmp/bcdevtools/ 2>/dev/null || true
-          unzip -joq /tmp/bcdevtools.nupkg "lib/net8.0/*.dll" -d /tmp/bcdevtools/ 2>/dev/null || true
-          unzip -joq /tmp/bcdevtools.nupkg "lib/net10.0/*.dll" -d /tmp/bcdevtools/ 2>/dev/null || true
+          7z e -y -bso0 -bsp0 -o"$TEMP_DIR/bcdevtools" "$TEMP_DIR/bcdevtools.nupkg" "tools/net8.0/any/*.dll"
+          7z e -y -bso0 -bsp0 -o"$TEMP_DIR/bcdevtools" "$TEMP_DIR/bcdevtools.nupkg" "tools/net10.0/any/*.dll"
+          7z e -y -bso0 -bsp0 -o"$TEMP_DIR/bcdevtools" "$TEMP_DIR/bcdevtools.nupkg" "lib/net8.0/*.dll"
+          7z e -y -bso0 -bsp0 -o"$TEMP_DIR/bcdevtools" "$TEMP_DIR/bcdevtools.nupkg" "lib/net10.0/*.dll"
           # Full extraction with directory structure: almcp needs all sibling files (runtimeconfig,
           # deps.json) to launch via `dotnet almcp.dll`. BCDEVELOPMENTTOOLSPATH points here.
-          unzip -qo /tmp/bcdevtools.nupkg "tools/net10.0/any/*" -d /tmp/bcdevtools-full 2>/dev/null || true
-          if [ -d "/tmp/bcdevtools-full/tools/net10.0/any" ]; then
-            echo "BCDEVTOOLS_FULL=/tmp/bcdevtools-full/tools/net10.0/any" >> "$GITHUB_ENV"
-            echo "Full payload extracted: $(ls /tmp/bcdevtools-full/tools/net10.0/any/ | wc -l) files"
+          7z x -y -bso0 -bsp0 -o"$TEMP_DIR/bcdevtools-full" "$TEMP_DIR/bcdevtools.nupkg" "tools/net10.0/any/*"
+          if [ -d "$TEMP_DIR/bcdevtools-full/tools/net10.0/any" ]; then
+            echo "BCDEVTOOLS_FULL=$TEMP_DIR/bcdevtools-full/tools/net10.0/any" >> "$GITHUB_ENV"
+            echo "Full payload extracted: $(ls "$TEMP_DIR/bcdevtools-full/tools/net10.0/any/" | wc -l) files"
           else
             echo "No net10.0 full payload in this version; almcp-backed tests will be skipped"
           fi
 
       - name: Replace BC DevTools DLLs in test build
+        shell: bash
         run: |
           # The binary was compiled against the lowest version; it now runs against
           # v${{ matrix.version }} to detect runtime incompatibilities.
           echo "Replacing BC DevTools DLLs in test-build/ with v${{ matrix.version }}..."
-          cp /tmp/bcdevtools/Microsoft.Dynamics.Nav.CodeAnalysis.dll test-build/
-          cp /tmp/bcdevtools/Microsoft.Dynamics.Nav.CodeAnalysis.Workspaces.dll test-build/
-          cp /tmp/bcdevtools/Microsoft.Dynamics.Nav.Analyzers.Common.dll test-build/ 2>/dev/null || true
+          cp "$BCDEVTOOLS_DLLS/Microsoft.Dynamics.Nav.CodeAnalysis.dll" test-build/
+          cp "$BCDEVTOOLS_DLLS/Microsoft.Dynamics.Nav.CodeAnalysis.Workspaces.dll" test-build/
+          cp "$BCDEVTOOLS_DLLS/Microsoft.Dynamics.Nav.Analyzers.Common.dll" test-build/ 2>/dev/null || true
 
       - name: Test
+        shell: bash
         env:
           BCDEVELOPMENTTOOLSPATH: ${{ env.BCDEVTOOLS_FULL }}
           ALCOPS_TESTS_REQUIRE_ALMCP: ${{ env.BCDEVTOOLS_FULL && '1' || '' }}
@@ -240,21 +268,39 @@ jobs:
           else
             echo "almcp-backed tests will be skipped (no full payload for this version)"
           fi
-          dotnet test test-build/ALCops.Mcp.Tests.dll --no-build --verbosity normal --logger "trx;LogFileName=results-${{ matrix.version }}.trx"
+          dotnet test test-build/ALCops.Mcp.Tests.dll --no-build --verbosity normal --logger "trx;LogFileName=results-${{ matrix.version }}-${{ matrix.os }}.trx"
 
       - name: Upload test results
         uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: test-results-${{ matrix.version }}
+          name: test-results-${{ matrix.version }}-${{ matrix.os }}
           path: "**/*.trx"
           retention-days: 7
+
+  # The version matrix on macOS, when matrix-os asks for it (the weekly run). A job of its own
+  # because it needs the test build of build-macos, and the matrix of a pull request must not
+  # wait for a macOS runner. Informational like that floor leg: nothing gates on it, so a leg
+  # that never gets a runner, or a skipped job after a floor leg that never got one, blocks
+  # nothing.
+  # No name on purpose: a skipped job shows "${{ matrix.version }}" unevaluated in the checks of
+  # every pull request, while the default name is "test-macos", with version and system per leg.
+  test-macos:
+    if: needs.setup.outputs.matrix-macos != ''
+    runs-on: ${{ matrix.os }}
+    needs: [setup, build-macos]
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.setup.outputs.matrix-macos) }}
+
+    steps: *matrix-steps
 
   report:
     runs-on: ubuntu-latest
     name: Collect test results
     # macOS results are in the report when there are any; always() covers the case without.
-    needs: [build, build-macos, test]
+    needs: [build, build-macos, test, test-macos]
     if: always() && needs.build.result != 'skipped'
     # No permissions block here: a called workflow cannot ask for more than its caller grants.
     # scheduled-test.yml grants checks: write for the report step; pull requests report through
@@ -297,14 +343,14 @@ jobs:
           fail-on-empty: true
 
   # What a caller gates on: the floor on Ubuntu and Windows, the formatting and the collected
-  # results. The macOS leg and the version matrix are informational: their results are printed
-  # and not judged. With publish-report, though, the report job fails on
+  # results. The macOS leg and the version matrix, on every system, are informational: their
+  # results are printed and not judged. With publish-report, though, the report job fails on
   # any failed test, informational legs included, and so does this one.
   verdict:
     runs-on: ubuntu-latest
     # ci-result in pull-request.yml finds this job by its name (REQUIRED_JOB there).
     name: Required legs
-    needs: [setup, build, format, build-macos, test, report]
+    needs: [setup, build, format, build-macos, test, test-macos, report]
     if: always() && needs.setup.result != 'skipped'
     outputs:
       result: ${{ steps.evaluate.outputs.result }}
@@ -318,10 +364,11 @@ jobs:
           REPORT: ${{ needs.report.result }}
           MACOS: ${{ needs.build-macos.result }}
           MATRIX: ${{ needs.test.result }}
+          MATRIX_MACOS: ${{ needs.test-macos.result }}
         run: |
           echo "required: floor on Ubuntu and Windows: $BUILD, formatting: $FORMAT, collected results: $REPORT"
           # continue-on-error reports a failed leg as success here; its own check shows the failure.
-          echo "informational (success = it ran, tests may have failed): floor on macOS: $MACOS, version matrix: $MATRIX"
+          echo "informational (success = it ran, tests may have failed): floor on macOS: $MACOS, version matrix: $MATRIX, version matrix on macOS (skipped = not asked for, or its floor leg did not run): $MATRIX_MACOS"
           result=failure
           if [ "$BUILD" = "success" ] && [ "$FORMAT" = "success" ] && [ "$REPORT" = "success" ]; then
             result=success
