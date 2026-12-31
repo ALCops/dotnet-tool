@@ -19,6 +19,12 @@ public sealed class GetFixesToolTests
         string projectPath, string fileName, string diagnosticId, int line, int column)
     {
         using var sessionManager = new ProjectSessionManager(new ProjectLoader());
+        return await GetFixesAsync(sessionManager, projectPath, fileName, diagnosticId, line, column);
+    }
+
+    private static async Task<CallToolResult> GetFixesAsync(
+        ProjectSessionManager sessionManager, string projectPath, string fileName, string diagnosticId, int line, int column)
+    {
         var (analyzerResolver, _) = TestAnalyzers.CreateAnalyzerResolver();
 
         return await GetFixesTool.GetFixes(
@@ -63,6 +69,25 @@ public sealed class GetFixesToolTests
             });
             return 0;
         });
+    }
+
+    /// <summary>A second checkout of an app that is loaded: the caller has to learn which two folders conflict.</summary>
+    [Fact]
+    public async Task Faulted_ForASecondFolderWithTheSameAppId_NamesBothFolders()
+    {
+        await WithFixtureAsync("ApplyFixProject", first => WithFixtureAsync("ApplyFixProject", async second =>
+        {
+            using var sessionManager = new ProjectSessionManager(new ProjectLoader());
+            ToolResultAssert.Ok(await GetFixesAsync(sessionManager, first, "MyPage.al", "LC0020", 11, 17));
+
+            var root = ToolResultAssert.Error(
+                await GetFixesAsync(sessionManager, second, "MyPage.al", "LC0020", 11, 17), "Faulted");
+
+            var message = root.GetProperty("message").GetString();
+            Assert.Contains(first, message, StringComparison.Ordinal);
+            Assert.Contains(second, message, StringComparison.Ordinal);
+            return 0;
+        }));
     }
 
     [Fact]
