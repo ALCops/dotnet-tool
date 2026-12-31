@@ -1,4 +1,9 @@
+using ALCops.Mcp;
 using ALCops.Mcp.Services;
+
+// Stdout is the JSON-RPC channel, and code in this process writes to Console.Out: the BC compiler prints
+// AL1023 and two stack traces when it cannot read a package. So before anything else, send that to stderr.
+StandardOutputGuard.Install();
 
 // Parse our own CLI args (consumed here, not passed to the host builder).
 var options = ProxyOptions.Parse(args);
