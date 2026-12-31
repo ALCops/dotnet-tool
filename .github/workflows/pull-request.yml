@@ -73,17 +73,21 @@ jobs:
 
   build-and-test:
     needs: changes
-    # Skip when no code changed, and when a release branch is merged back into main.
+    # Skip when no code changed, and when a release branch of this repository is merged back
+    # into main. The repository check matters: a fork author picks the head branch name, so
+    # the name alone would let a fork skip the build with a branch called release/x.
     if: |
       needs.changes.outputs.code == 'true'
-      && !(github.base_ref == 'main' && startsWith(github.head_ref, 'release/'))
+      && !(github.base_ref == 'main'
+           && startsWith(github.head_ref, 'release/')
+           && github.event.pull_request.head.repo.full_name == github.repository)
     uses: ./.github/workflows/build-test.yml
     with:
       draft-check: true
 
   # The one status check the ruleset on main requires. build-and-test is skipped when no
-  # code changed, on a release merge-back and for drafts; a failed "changes" job also skips
-  # it, which is why its own result is evaluated here.
+  # code changed, on a same-repository release merge-back and for drafts; a failed "changes"
+  # job also skips it, which is why its own result is evaluated here.
   ci-result:
     name: CI result
     runs-on: ubuntu-latest
