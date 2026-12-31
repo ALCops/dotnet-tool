@@ -90,8 +90,11 @@ jobs:
   # job also skips it, which is why its own result is evaluated here. When it ran, the
   # required-result output decides and not the job's result: an informational job that never
   # got a runner makes that result "abandoned" (issue #55). A missing output is red.
+  # A draft is not built, so its check gets another name: a green "CI result" on the same
+  # commit would let the pull request merge between "ready for review" and the start of the
+  # run that builds it.
   ci-result:
-    name: CI result
+    name: ${{ github.event.pull_request.draft && 'CI result (draft, not built)' || 'CI result' }}
     runs-on: ubuntu-latest
     needs: [changes, build-and-test]
     if: always()
