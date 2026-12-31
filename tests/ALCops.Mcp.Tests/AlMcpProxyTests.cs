@@ -117,7 +117,7 @@ public sealed class AlMcpProxyTests(AlMcpFixture fixture) : IDisposable
 /// Set <c>ALCOPS_TESTS_REQUIRE_ALMCP=1</c> to turn skips into hard failures so CI never silently
 /// drops these tests when the tools are supposed to be present.
 /// </summary>
-internal sealed class AlMcpFactAttribute : FactAttribute
+internal class AlMcpFactAttribute : FactAttribute
 {
     public AlMcpFactAttribute()
     {
