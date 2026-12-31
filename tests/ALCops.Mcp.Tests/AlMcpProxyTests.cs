@@ -247,8 +247,8 @@ internal static class AlMcpProxyExtensions
     private static readonly TimeSpan HangGuard = TimeSpan.FromSeconds(90);
 
     /// <summary>
-    /// The only way a test disposes a proxy: a disposal that hangs fails the test, or the run when a
-    /// fixture does it, instead of hanging the run.
+    /// Test cleanup disposes a proxy through this: a disposal that hangs fails the test, or the run when
+    /// a fixture does it, instead of hanging the run. A test of the shutdown itself bounds its own call.
     /// </summary>
     public static async Task DisposeBoundedAsync(this AlMcpProxy proxy)
     {
