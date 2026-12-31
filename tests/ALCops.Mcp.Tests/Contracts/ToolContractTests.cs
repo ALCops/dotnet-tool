@@ -55,7 +55,6 @@ public sealed class ToolContractFixture : IDisposable
 /// The published <c>tools/list</c> is the only contract most MCP clients see. These tests pin it:
 /// names, titles, hints, the input schema's shape and the sentences callers rely on.
 /// </summary>
-[Collection(ToolContractCollection.Name)]
 public sealed class ToolContractTests(ToolContractFixture fixture) : IClassFixture<ToolContractFixture>
 {
     public static TheoryData<string, string, bool, bool, bool, bool> Annotations => new()

@@ -20,4 +20,4 @@ The failure message shows the received and the verified text, and the test write
 
 ### A changed snapshot is a contract change
 
-The same pull request contains the changed `.verified.txt` file and a line in the changelog, and the change stays additive within 1.x (D23). There is no changelog yet: the first pull request that needs a line creates `CHANGELOG.md` in the root of the repository.
+The same pull request contains the changed `.verified.txt` file and a line under `[Unreleased]` in [CHANGELOG.md](../CHANGELOG.md), and the change stays additive within 1.x (D23).

@@ -50,9 +50,12 @@ public sealed class AlMcpProxy : IAsyncDisposable
     /// <summary>The current almcp session id, for tests that need to end the session out of band.</summary>
     internal string? CurrentSessionId => _client?.SessionId;
 
+    /// <summary>The current client, for tests that need to know when it has noticed the end of its session.</summary>
+    internal McpClient? CurrentClient => _client;
+
     internal int Port => _port;
 
-    /// <summary>How long a shutdown waits for almcp to end its session, and again for it to be gone after the kill.</summary>
+    /// <summary>How long to wait for almcp to end a session, and at a shutdown again for it to be gone after the kill.</summary>
     internal TimeSpan ShutdownGracePeriod { get; init; } = TimeSpan.FromSeconds(5);
 
     public AlMcpProxy(
@@ -211,6 +214,15 @@ public sealed class AlMcpProxy : IAsyncDisposable
         try
         {
             client = await GetOrCreateClientAsync(cancellationToken);
+
+            // The client can notice an evicted session before we do: its background GET stream gets the 404
+            // and closes the client, after which every call on it is cancelled. Nothing has been sent yet,
+            // so a fresh session is safe for every tool. A call in flight at that moment is not retried.
+            if (client.Completion.IsCompleted)
+            {
+                _logger.LogInformation("almcp session expired; reconnecting before calling '{Tool}'", toolName);
+                client = await ReplaceClientAsync(client, cancellationToken);
+            }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -238,6 +250,10 @@ public sealed class AlMcpProxy : IAsyncDisposable
             {
                 client = await ReplaceClientAsync(client, cancellationToken);
                 return await client.CallToolAsync(toolName, args, null, null, cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
             }
             catch (Exception retryEx)
             {
@@ -337,7 +353,16 @@ public sealed class AlMcpProxy : IAsyncDisposable
                 return _client ??= await CreateHttpClient(cancellationToken);
 
             _client = null;
-            await DisposeClientAsync(stale);
+
+            // Everyone else who needs a client waits at the gate meanwhile, and an almcp that no longer answers
+            // would keep the DELETE of the old session open for the HTTP timeout of 100 seconds.
+            var goodbye = DisposeClientAsync(stale);
+            await goodbye.WaitAsync(ShutdownGracePeriod, cancellationToken)
+                .ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!goodbye.IsCompleted)
+                _logger.LogWarning("almcp did not end its old MCP session in time; reconnecting anyway.");
+
             return _client = await CreateHttpClient(cancellationToken);
         }
         finally

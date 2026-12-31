@@ -5,14 +5,16 @@ using ALCops.Mcp.Services;
 using ALCops.Mcp.Tests.Spikes.EditHost;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using ModelContextProtocol.Protocol;
 using Xunit;
 using Xunit.Abstractions;
 
 namespace ALCops.Mcp.Tests;
 
 /// <summary>
-/// A child that is hard to stop must not hold up the shutdown. The child is <c>fake-almcp.cjs</c>, a Node
-/// script, because the real almcp does not misbehave on request.
+/// A child that is hard to stop must not hold up the shutdown, and one that does not let go of an old session
+/// must not hold up the calls on a new one. The child is <c>fake-almcp.cjs</c>, a Node script, because the real
+/// almcp does not misbehave on request.
 /// </summary>
 public sealed class AlMcpProxyShutdownTests : IDisposable
 {
@@ -21,6 +23,9 @@ public sealed class AlMcpProxyShutdownTests : IDisposable
 
     // And this, with the PID and a closing parenthesis behind it, just before it kills the child.
     private const string StoppingLine = "Stopping almcp process (PID ";
+
+    // And this when a call got a 404, before it is sent again on a new session.
+    private const string RetryingLine = "session expired; reconnecting and retrying";
 
     private static readonly TimeSpan ShortGrace = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan EndlessGrace = TimeSpan.FromHours(1);
@@ -103,6 +108,57 @@ public sealed class AlMcpProxyShutdownTests : IDisposable
 
         Assert.True(child.WaitForExit(HangGuard), "the child was not killed");
         Assert.Contains(_logger.Lines, l => l.Contains("did not end its MCP session", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// The call itself is the one to find out that the session is gone, through a 404: the script refuses the
+    /// GET stream on which the client could notice first.
+    /// </summary>
+    [NodeFact]
+    public async Task ForwardAsync_CallGetsA404_RetriesOnAFreshSession()
+    {
+        var proxy = CreateProxy(ShortGrace, "evict");
+        await proxy.StartAsync(_cts.Token);
+        OpenChild(proxy);
+
+        AssertCalledOnTheSecondSession(await proxy.ForwardAsync("al_build", null, _cts.Token));
+
+        Assert.Single(_logger.Lines, l => l.Contains(RetryingLine, StringComparison.Ordinal));
+    }
+
+    /// <summary>The old session is ended before the retry, and a stuck child does not answer that.</summary>
+    [NodeFact]
+    public async Task ForwardAsync_OldSessionDoesNotEnd_WarnsAndRetriesAfterTheGracePeriod()
+    {
+        var proxy = CreateProxy(ShortGrace, "evict-mute-goodbye");
+        await proxy.StartAsync(_cts.Token);
+        OpenChild(proxy);
+
+        AssertCalledOnTheSecondSession(await proxy.ForwardAsync("al_build", null, _cts.Token).WaitAsync(HangGuard));
+
+        Assert.Single(_logger.Lines, l => l.Contains("did not end its old MCP session", StringComparison.Ordinal));
+    }
+
+    /// <summary>As above, but the grace period never ends: only the token of the caller can end the wait.</summary>
+    [NodeFact]
+    public async Task ForwardAsync_CancelledWhileTheOldSessionDoesNotEnd_ThrowsAndTheNextCallWorks()
+    {
+        var proxy = CreateProxy(EndlessGrace, "evict-mute-goodbye");
+        await proxy.StartAsync(_cts.Token);
+        OpenChild(proxy);
+
+        using var call = new CancellationTokenSource();
+        _logger.OnLine = line =>
+        {
+            if (line.Contains("ignoring the goodbye", StringComparison.Ordinal))
+                call.Cancel();
+        };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => proxy.ForwardAsync("al_build", null, call.Token).WaitAsync(HangGuard));
+
+        Assert.True(call.IsCancellationRequested, "the child was never asked to end the old session");
+        AssertCalledOnTheSecondSession(await proxy.ForwardAsync("al_build", null, _cts.Token).WaitAsync(HangGuard));
     }
 
     /// <summary>
@@ -246,6 +302,12 @@ public sealed class AlMcpProxyShutdownTests : IDisposable
         var start = Stopwatch.GetTimestamp();
         await Task.Run(shutdown).WaitAsync(HangGuard);
         _output.WriteLine($"shut down in {Stopwatch.GetElapsedTime(start).TotalSeconds:F1}s");
+    }
+
+    private static void AssertCalledOnTheSecondSession(CallToolResult result)
+    {
+        var text = Assert.IsType<TextContentBlock>(Assert.Single(result.Content)).Text;
+        Assert.Equal("called on fake-2", text);
     }
 
     private void AssertWarnedAboutTheChild(Process child) =>
