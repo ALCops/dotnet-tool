@@ -231,12 +231,15 @@ jobs:
           path: test-results
           merge-multiple: true
 
-      # One artifact for the Test Report workflow (pull requests, fork-safe).
+      # One artifact for the Test Report workflow (pull requests, fork-safe). Built but no
+      # results is an error: test-report.yml reads a successful run without this artifact as
+      # "nothing was built".
       - name: Upload the merged results
         uses: actions/upload-artifact@v4
         with:
           name: test-results
           path: test-results/**/*.trx
+          if-no-files-found: error
           retention-days: 7
 
       - name: Publish test report

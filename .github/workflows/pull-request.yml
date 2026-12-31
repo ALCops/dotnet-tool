@@ -1,23 +1,13 @@
 name: Pull Request
 
+# No paths filter here: the required "CI result" check must be reported for every pull
+# request, so the "changes" job below decides whether there is anything to build.
 on:
   pull_request:
     branches:
       - main
       - "release/**"
     types: [opened, synchronize, reopened, ready_for_review]
-    paths:
-      - "src/**"
-      - "tests/**"
-      - "**/*.sln"
-      - "**/*.csproj"
-      - "**/*.props"
-      - "**/*.targets"
-      - "global.json"
-      - "nuget.config"
-      - "GitVersion.yml"
-      - ".github/workflows/**"
-      - ".github/actions/**"
 
 # A new push supersedes the run for the previous commit; cancelling it also keeps
 # test-report.yml (which skips cancelled runs) from reporting stale results.
@@ -30,27 +20,91 @@ permissions:
   actions: read
 
 jobs:
+  changes:
+    name: Detect code changes
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.detect.outputs.code }}
+    steps:
+      - name: Match the changed files against the code paths
+        id: detect
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          # The one list of code paths (formerly the trigger's paths filter). In a case
+          # pattern "*" also matches "/", so "src/*" covers the whole tree and "*.csproj"
+          # matches in every folder.
+          is_code() {
+            case "$1" in
+              src/* | tests/*) return 0 ;;
+              *.sln | *.csproj | *.props | *.targets) return 0 ;;
+              global.json | nuget.config | GitVersion.yml) return 0 ;;
+              .github/workflows/* | .github/actions/*) return 0 ;;
+              *) return 1 ;;
+            esac
+          }
+
+          # A rename counts under both names, so moving a file out of src/ is a code change.
+          files=$(gh api "repos/$REPO/pulls/$PR/files?per_page=100" --paginate \
+            --jq '.[] | .filename, (.previous_filename // empty)')
+          count=$(grep -c . <<< "$files" || true)
+          echo "$count changed path(s)"
+
+          code=false
+          if [ "$count" -ge 3000 ]; then
+            # The API lists at most 3000 files, so the list may be cut off: build.
+            echo "Too many files to tell; treating the pull request as a code change."
+            code=true
+          else
+            while IFS= read -r file; do
+              if is_code "$file"; then
+                echo "Code changed: $file"
+                code=true
+                break
+              fi
+            done <<< "$files"
+          fi
+
+          echo "code=$code"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
   build-and-test:
-    # Skip when a release branch is merged back into main.
+    needs: changes
+    # Skip when no code changed, and when a release branch of this repository is merged back
+    # into main. The repository check matters: a fork author picks the head branch name, so
+    # the name alone would let a fork skip the build with a branch called release/x.
     if: |
-      !(github.base_ref == 'main' && startsWith(github.head_ref, 'release/'))
+      needs.changes.outputs.code == 'true'
+      && !(github.base_ref == 'main'
+           && startsWith(github.head_ref, 'release/')
+           && github.event.pull_request.head.repo.full_name == github.repository)
     uses: ./.github/workflows/build-test.yml
     with:
       draft-check: true
 
-  # The one status check the ruleset on main requires. pull-request-no-code.yml
-  # reports the same check for pull requests that touch no code.
+  # The one status check the ruleset on main requires. build-and-test is skipped when no
+  # code changed, on a same-repository release merge-back and for drafts; a failed "changes"
+  # job also skips it, which is why its own result is evaluated here.
   ci-result:
     name: CI result
     runs-on: ubuntu-latest
-    needs: build-and-test
+    needs: [changes, build-and-test]
     if: always()
     steps:
       - name: Evaluate
         shell: bash
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          CODE: ${{ needs.changes.outputs.code }}
+          BUILD: ${{ needs.build-and-test.result }}
         run: |
-          echo "build-and-test: ${{ needs.build-and-test.result }}"
-          case "${{ needs.build-and-test.result }}" in
+          echo "changes: $CHANGES (code: $CODE)"
+          echo "build-and-test: $BUILD"
+          [ "$CHANGES" = "success" ] || exit 1
+          case "$BUILD" in
             success|skipped) exit 0 ;;
             *) exit 1 ;;
           esac
