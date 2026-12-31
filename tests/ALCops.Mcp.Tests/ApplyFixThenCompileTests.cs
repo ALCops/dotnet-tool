@@ -16,10 +16,19 @@ namespace ALCops.Mcp.Tests;
 /// this suite covers. The flag lives inside almcp's <c>options</c> object; a top-level
 /// <c>onlyErrors</c> is ignored (it only worked before because an absent <c>options</c> also
 /// defaults to <c>onlyErrors: false</c>).
+///
+/// <para>The compile after the fix is polled (issue #27). <c>al_compile</c> waits for file changes
+/// almcp has been notified of, not for changes the operating system has yet to report, so a compile
+/// right after the write can still see the old text. On macOS, where notifications come from
+/// FSEvents, that is the usual outcome. The <c>AL1045</c> error in every output is unrelated: the
+/// fixture has no <c>.alpackages</c>, on any operating system.</para>
 /// </summary>
 [Collection(ApplyFixAlMcpFixture.CollectionName)]
 public sealed class ApplyFixThenCompileTests(ApplyFixAlMcpFixture fixture, ITestOutputHelper output) : IDisposable
 {
+    private const int MaxCompileAttempts = 30;
+    private static readonly TimeSpan CompileRetryDelay = TimeSpan.FromSeconds(1);
+
     private CancellationTokenSource Cts { get; } = new(TimeSpan.FromSeconds(90));
 
     public void Dispose() => Cts.Dispose();
@@ -67,17 +76,28 @@ public sealed class ApplyFixThenCompileTests(ApplyFixAlMcpFixture fixture, ITest
 
         Assert.True(ToolResultAssert.Ok(applyResult).GetProperty("applied").GetBoolean());
 
-        // 3. Compile again — LC0020 must be gone
+        // 3. Compile until almcp has picked up the write — LC0020 must go. MyPage.al must still be
+        // reported on: without it, a document that dropped out of the workspace would also pass.
         fixture.Logger.Lines.Clear();
-        var after = await proxy.ForwardAsync("al_compile", Args(new { options = new { onlyErrors = false } }), Cts.Token);
-        var afterText = ConcatTextContent(after);
-        output.WriteLine("=== al_compile AFTER fix ===");
-        output.WriteLine(afterText);
-        foreach (var logLine2 in fixture.Logger.Lines)
-            output.WriteLine($"  [log] {logLine2}");
+        var afterText = string.Empty;
+        var isFixed = false;
+        for (var attempt = 1; attempt <= MaxCompileAttempts && !isFixed; attempt++)
+        {
+            if (attempt > 1)
+                await Task.Delay(CompileRetryDelay, Cts.Token);
 
-        Assert.False(afterText.Contains("LC0020"),
-            $"LC0020 still reported after applying the fix — stale diagnostics.\n{afterText}");
+            var after = await proxy.ForwardAsync("al_compile", Args(new { options = new { onlyErrors = false } }), Cts.Token);
+            afterText = ConcatTextContent(after);
+            isFixed = !afterText.Contains("LC0020") && afterText.Contains("MyPage.al");
+            output.WriteLine($"=== al_compile AFTER fix, attempt {attempt}: {(isFixed ? "fixed" : "stale")} ===");
+        }
+
+        output.WriteLine(afterText);
+        foreach (var logLine in fixture.Logger.Lines)
+            output.WriteLine($"  [log] {logLine}");
+
+        Assert.True(isFixed,
+            $"LC0020 still reported, or MyPage.al no longer compiled, after {MaxCompileAttempts} al_compile attempts.\n{afterText}");
     }
 }
 
