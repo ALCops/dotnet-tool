@@ -8,7 +8,8 @@ namespace ALCops.Mcp.Tests.Spikes.EditHost;
 
 /// <summary>
 /// Runs <c>edit-host.cjs</c>, the throwaway Node server of spike b, as a child process. Disposing kills
-/// it; the server also ends by itself when its stdin closes, so a crashed test run leaves nothing behind.
+/// it; the server also ends by itself when its stdin closes, so a crashed test run leaves no Node
+/// process behind.
 /// </summary>
 internal sealed class NodeServer : IDisposable
 {

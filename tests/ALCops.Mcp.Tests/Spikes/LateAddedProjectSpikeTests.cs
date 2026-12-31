@@ -470,7 +470,9 @@ public sealed class LateAddedProjectSpikeTests : IDisposable
 
         /// <summary>
         /// The guard that the workspace doesn't have. It isn't <see cref="Solution.FindProject"/>, which takes
-        /// two folders that differ only in case for one, also on Linux.
+        /// two folders that differ only in case for one, also on Linux. The guard treats macOS as its
+        /// default, case-insensitive volume, but no test gives the guard another casing there. The tool
+        /// must follow the casing of the volume.
         /// </summary>
         public ProjectId AddOnce(string folder)
         {
