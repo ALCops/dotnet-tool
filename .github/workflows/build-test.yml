@@ -131,6 +131,14 @@ jobs:
           path: tests/ALCops.Mcp.Tests/bin/Release/net10.0/
           retention-days: 1
 
+      # Last, so a formatting error does not hide the test results. BcDevToolsVersion makes the
+      # format workspace see the DevTools version that the build above restored.
+      - name: Verify formatting
+        if: matrix.os == 'ubuntu-latest'
+        env:
+          BcDevToolsVersion: ${{ needs.setup.outputs.lowest-version }}
+        run: dotnet format --verify-no-changes --no-restore
+
   # macOS is informational until the almcp-backed test of issue #27 is deterministic there
   # (WP02 owns "CI green on all three operating systems"); Ubuntu and Windows gate the PR.
   # It is a job of its own, so the version matrix does not wait for it: when GitHub has no
