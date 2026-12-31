@@ -19,9 +19,9 @@ namespace ALCops.Mcp.Tests;
 ///
 /// <para>The compile after the fix is polled (issue #27). <c>al_compile</c> waits for file changes
 /// almcp has been notified of, not for changes the operating system has yet to report, so a compile
-/// right after the write can still see the old text. On macOS, where notifications come from
-/// FSEvents, that is the usual outcome. The <c>AL1045</c> error in every output is unrelated: the
-/// fixture has no <c>.alpackages</c>, on any operating system.</para>
+/// right after the write can still see the old text. That is most frequent on macOS but happens on
+/// Windows too. The <c>AL1045</c> error in every output is unrelated: the fixture has no
+/// <c>.alpackages</c>, on any operating system.</para>
 /// </summary>
 [Collection(ApplyFixAlMcpFixture.CollectionName)]
 public sealed class ApplyFixThenCompileTests(ApplyFixAlMcpFixture fixture, ITestOutputHelper output) : IDisposable
