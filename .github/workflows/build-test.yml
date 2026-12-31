@@ -24,6 +24,9 @@ on:
       lowest-version:
         description: "The lowest stable BC DevTools version (the compile floor)"
         value: ${{ jobs.setup.outputs.lowest-version }}
+      required-result:
+        description: "success when the required legs passed, failure when not, empty when nothing was built. With publish-report any failed test, informational legs included, makes it failure. An informational job without a runner turns the workflow's result into 'abandoned', and an abandoned workflow does not pass outputs on, which is why ci-result in pull-request.yml reads the conclusion of the job 'Required legs' instead"
+        value: ${{ jobs.verdict.outputs.result }}
   workflow_dispatch:
 
 env:
@@ -90,15 +93,12 @@ jobs:
     name: Build and test at the floor (${{ matrix.os }})
     needs: setup
     runs-on: ${{ matrix.os }}
-    # macOS is informational until the almcp-backed test of issue #27 is deterministic there
-    # (WP02 owns "CI green on all three operating systems"); Ubuntu and Windows gate the PR.
-    continue-on-error: ${{ matrix.os == 'macos-latest' }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
 
-    steps:
+    steps: &floor-steps
       - uses: actions/checkout@v4
 
       - name: Setup .NET SDK
@@ -130,6 +130,22 @@ jobs:
           name: test-build
           path: tests/ALCops.Mcp.Tests/bin/Release/net10.0/
           retention-days: 1
+
+  # macOS is informational until the almcp-backed test of issue #27 is deterministic there
+  # (WP02 owns "CI green on all three operating systems"); Ubuntu and Windows gate the PR.
+  # It is a job of its own, so the version matrix does not wait for it: when GitHub has no
+  # macOS runner, the job ends as cancelled after 15 minutes, and continue-on-error does not
+  # cover a job that never started (issue #55).
+  build-macos:
+    name: Build and test at the floor (${{ matrix.os }})
+    needs: setup
+    runs-on: ${{ matrix.os }}
+    continue-on-error: true
+    strategy:
+      matrix:
+        os: [macos-latest]
+
+    steps: *floor-steps
 
   test:
     runs-on: ubuntu-latest
@@ -212,7 +228,8 @@ jobs:
   report:
     runs-on: ubuntu-latest
     name: Collect test results
-    needs: [build, test]
+    # macOS results are in the report when there are any; always() covers the case without.
+    needs: [build, build-macos, test]
     if: always() && needs.build.result != 'skipped'
     # No permissions block here: a called workflow cannot ask for more than its caller grants.
     # scheduled-test.yml grants checks: write for the report step; pull requests report through
@@ -253,3 +270,34 @@ jobs:
           list-tests: failed
           fail-on-error: true
           fail-on-empty: true
+
+  # What a caller gates on. The macOS leg and the version matrix are informational: their
+  # results are printed and not judged. With publish-report, though, the report job fails on
+  # any failed test, informational legs included, and so does this one.
+  verdict:
+    runs-on: ubuntu-latest
+    # ci-result in pull-request.yml finds this job by its name (REQUIRED_JOB there).
+    name: Required legs
+    needs: [setup, build, build-macos, test, report]
+    if: always() && needs.setup.result != 'skipped'
+    outputs:
+      result: ${{ steps.evaluate.outputs.result }}
+    steps:
+      - name: Evaluate
+        id: evaluate
+        shell: bash
+        env:
+          BUILD: ${{ needs.build.result }}
+          REPORT: ${{ needs.report.result }}
+          MACOS: ${{ needs.build-macos.result }}
+          MATRIX: ${{ needs.test.result }}
+        run: |
+          echo "required: floor on Ubuntu and Windows: $BUILD, collected results: $REPORT"
+          # continue-on-error reports a failed leg as success here; its own check shows the failure.
+          echo "informational (success = it ran, tests may have failed): floor on macOS: $MACOS, version matrix: $MATRIX"
+          result=failure
+          if [ "$BUILD" = "success" ] && [ "$REPORT" = "success" ]; then
+            result=success
+          fi
+          echo "result=$result" | tee -a "$GITHUB_OUTPUT"
+          [ "$result" = "success" ]
