@@ -1,7 +1,7 @@
 name: Scheduled Compatibility Test
 
-# Weekly: the floor on all three operating systems and the full BC DevTools version
-# matrix on Ubuntu, with the report published to the run summary.
+# Weekly: the floor and the full BC DevTools version matrix on all three operating systems,
+# with the report published to the run summary. Pull requests run the matrix on Ubuntu only.
 on:
   schedule:
     - cron: "0 6 * * 1" # Every Monday at 06:00 UTC
@@ -22,3 +22,4 @@ jobs:
     with:
       draft-check: false
       publish-report: true
+      matrix-os: '["ubuntu-latest", "windows-latest", "macos-latest"]'
