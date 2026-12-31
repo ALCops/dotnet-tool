@@ -17,6 +17,11 @@ public sealed class BcToolsLocatorTests : IDisposable
     private const string EnvVar = "BCDEVELOPMENTTOOLSPATH";
 
     private readonly string _root = Path.Combine(Path.GetTempPath(), $"alcops-locator-test-{Guid.NewGuid():N}");
+
+    // Under the current directory, so a relative path to it exists without changing the process-wide
+    // current directory (the temp folder can be on another drive, where no relative path reaches it).
+    private readonly string _relativeRoot = $"alcops-locator-test-{Guid.NewGuid():N}";
+
     private readonly string? _originalEnv = Environment.GetEnvironmentVariable(EnvVar);
 
     public void Dispose()
@@ -24,6 +29,8 @@ public sealed class BcToolsLocatorTests : IDisposable
         Environment.SetEnvironmentVariable(EnvVar, _originalEnv);
         if (Directory.Exists(_root))
             Directory.Delete(_root, recursive: true);
+        if (Directory.Exists(_relativeRoot))
+            Directory.Delete(_relativeRoot, recursive: true);
     }
 
     /// <summary>Creates a directory tree and drops a stub marker DLL in the deepest one.</summary>
@@ -33,6 +40,14 @@ public sealed class BcToolsLocatorTests : IDisposable
         Directory.CreateDirectory(path);
         File.WriteAllText(Path.Combine(path, MarkerDll), "stub");
         return path;
+    }
+
+    /// <summary>The same as <see cref="CreateToolsDir"/>, reachable by a path relative to the current directory.</summary>
+    private (string Relative, string Absolute) CreateRelativeToolsDir()
+    {
+        Directory.CreateDirectory(_relativeRoot);
+        File.WriteAllText(Path.Combine(_relativeRoot, MarkerDll), "stub");
+        return (_relativeRoot, Path.Combine(Environment.CurrentDirectory, _relativeRoot));
     }
 
     [Fact]
@@ -57,6 +72,65 @@ public sealed class BcToolsLocatorTests : IDisposable
         var net10 = CreateToolsDir("both", "net10.0");
 
         Assert.Equal(net10, BcToolsLocator.ResolveToolsDirectory(Path.Combine(_root, "both")));
+    }
+
+    [Fact]
+    public void Resolve_RelativeExplicitPath_GivesTheLocatorAnAbsoluteDirectory()
+    {
+        // AssemblyLoadContext.LoadFromAssemblyPath, which the assembly resolver calls with a path
+        // under ToolsDirectory, throws for a relative path (#78).
+        var (relative, absolute) = CreateRelativeToolsDir();
+        File.WriteAllText(Path.Combine(absolute, "almcp.dll"), "stub");
+
+        var locator = new BcToolsLocator(BcToolsLocator.ResolveToolsDirectory(relative, null, null));
+
+        Assert.Equal(absolute, locator.ToolsDirectory);
+        Assert.Equal(absolute, locator.AnalyzerFolder);
+        Assert.Equal(Path.Combine(absolute, "almcp.dll"), locator.AlMcpPath);
+    }
+
+    [Fact]
+    public void Resolve_RelativeEnvironmentVariable_GivesTheLocatorAnAbsoluteDirectory()
+    {
+        // The value goes in as an argument: a relative BCDEVELOPMENTTOOLSPATH in the process
+        // environment would be visible to the test classes running in parallel.
+        var (relative, absolute) = CreateRelativeToolsDir();
+
+        var locator = new BcToolsLocator(BcToolsLocator.ResolveToolsDirectory(null, relative, null));
+
+        Assert.Equal(absolute, locator.ToolsDirectory);
+    }
+
+    [Fact]
+    public void Resolve_RelativeExplicitPathMissingDirectory_ErrorNamesTheAbsolutePath()
+    {
+        var ex = Assert.Throws<InvalidOperationException>(
+            () => BcToolsLocator.ResolveToolsDirectory(_relativeRoot, null, null));
+        Assert.Contains(Path.Combine(Environment.CurrentDirectory, _relativeRoot), ex.Message);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(" ")]
+    public void Resolve_BlankPath_IsTheNotFoundErrorProgramHandles(string blank)
+    {
+        // Path.GetFullPath throws ArgumentException for these; Program only catches InvalidOperationException.
+        // The tools folder below the current directory is what a blank root would find, as a relative
+        // path. Only this class probes relative to the current directory, and its tests run one by one.
+        const string tfmFolder = "net10.0";
+        Assert.False(Directory.Exists(tfmFolder), "The test owns this folder and deletes it.");
+        try
+        {
+            Directory.CreateDirectory(tfmFolder);
+            File.WriteAllText(Path.Combine(tfmFolder, MarkerDll), "stub");
+
+            Assert.Throws<InvalidOperationException>(() => BcToolsLocator.ResolveToolsDirectory(blank, null, null));
+            Assert.Throws<InvalidOperationException>(() => BcToolsLocator.ResolveToolsDirectory(null, blank, null));
+        }
+        finally
+        {
+            Directory.Delete(tfmFolder, recursive: true);
+        }
     }
 
     [Fact]
