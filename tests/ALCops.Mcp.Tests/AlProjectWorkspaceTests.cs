@@ -309,6 +309,20 @@ public sealed class AlProjectWorkspaceTests : IDisposable
         Assert.Equal([sessions[0].ProjectId], sessions[0].Workspace.CurrentSolution.ProjectIds);
     }
 
+    /// <summary>The fix tools pass <c>projectPath</c> as the caller wrote it.</summary>
+    [Fact]
+    public async Task ATrailingSeparator_IsTheSameProject()
+    {
+        var project = CopyFixture("AppJsonOptionsProject");
+
+        var session = await LoadAsync(project + Path.DirectorySeparatorChar);
+
+        Assert.Equal(project, session.ProjectPath);
+        Assert.Same(session, await LoadAsync(project));
+        Assert.Same(session, await LoadAsync(project + Path.AltDirectorySeparatorChar));
+        Assert.Equal([session.ProjectId], session.Workspace.CurrentSolution.ProjectIds);
+    }
+
     /// <summary>
     /// The compiler has one symbol loader per workspace and points it at one project's package cache at a
     /// time. Without <see cref="AlProjectWorkspace.GetCompilationAsync"/>'s gate, about half of these

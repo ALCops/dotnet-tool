@@ -28,7 +28,7 @@ public sealed class ProjectSessionManager : IDisposable
     /// </summary>
     public async Task<ProjectSession> GetOrLoadProjectAsync(string projectPath, CancellationToken ct = default)
     {
-        var normalizedPath = Path.GetFullPath(projectPath);
+        var normalizedPath = ProjectScope.Normalize(projectPath);
 
         if (!_sessions.TryGetValue(normalizedPath, out var existing))
         {

@@ -89,7 +89,7 @@ public sealed class ProjectLoader
         AlProjectWorkspace workspace, string projectPath, CancellationToken ct = default)
 #pragma warning restore CA1822
     {
-        projectPath = Path.GetFullPath(projectPath);
+        projectPath = ProjectScope.Normalize(projectPath);
 
         var appJsonPath = Path.Combine(projectPath, "app.json");
         if (!File.Exists(appJsonPath))
