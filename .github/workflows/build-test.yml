@@ -129,7 +129,7 @@ jobs:
         run: dotnet build --configuration Release -p:BcDevToolsVersion=${{ needs.setup.outputs.lowest-version }}
 
       - name: Upload the test build for the version matrix
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: test-build-${{ matrix.os }}
           path: tests/ALCops.Mcp.Tests/bin/Release/net10.0/
@@ -142,7 +142,7 @@ jobs:
         run: dotnet test --configuration Release --no-build --logger "trx;LogFileName=results-floor-${{ matrix.os }}.trx"
 
       - name: Upload test results
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         if: always()
         with:
           name: test-results-floor-${{ matrix.os }}
@@ -266,7 +266,7 @@ jobs:
           dotnet test test-build/ALCops.Mcp.Tests.dll --no-build --verbosity normal --logger "trx;LogFileName=results-${{ matrix.version }}-${{ matrix.os }}.trx"
 
       - name: Upload test results
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         if: always()
         with:
           name: test-results-${{ matrix.version }}-${{ matrix.os }}
@@ -316,7 +316,7 @@ jobs:
       # results is an error: test-report.yml reads a successful run without this artifact as
       # "nothing was built".
       - name: Upload the merged results
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: test-results
           path: test-results/**/*.trx
