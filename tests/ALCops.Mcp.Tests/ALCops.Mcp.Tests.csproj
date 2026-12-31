@@ -83,7 +83,7 @@
         <None Update="FakeAlMcp/fake-almcp.cjs" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
 
-    <!-- OwnAssembliesTests runs the tool as it is built, without the Nav DLLs that this output folder has. The copy
+    <!-- BuiltTool runs the tool as it is built, without the Nav DLLs that this output folder has. The copy
          travels with the test build, because the CI version matrix has no sources. Copied from scratch, so a DLL the
          tool no longer ships does not stay behind; publish/ is what an earlier `dotnet pack` left. With one output folder
          for both projects (`dotnet build -o`) there is no folder with only the tool, so nothing is copied and the test
