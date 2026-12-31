@@ -3,7 +3,6 @@ using ALCops.Mcp.Services;
 using ALCops.Mcp.Tests.Spikes;
 using Microsoft.Dynamics.Nav.CodeAnalysis;
 using Microsoft.Dynamics.Nav.CodeAnalysis.Diagnostics;
-using Microsoft.Dynamics.Nav.CodeAnalysis.Workspaces;
 using Xunit;
 using ProjectLoader = ALCops.Mcp.Services.ProjectLoader;
 
@@ -17,7 +16,8 @@ public static class ProbedType
 
 /// <summary>
 /// The one workspace for all projects (D12): what app.json declares reaches the project, and the projects
-/// in it do not get in each other's way. The comparison with <c>al compile</c> is in
+/// in it do not get in each other's way, except that a project compiles against the loaded projects it
+/// depends on (D24, WP04.3). The comparison with <c>al compile</c> is in
 /// <see cref="DependencySymbolsSpikeTests"/>; most tests here need no compiler process.
 /// </summary>
 public sealed class AlProjectWorkspaceTests : IDisposable
@@ -204,18 +204,20 @@ public sealed class AlProjectWorkspaceTests : IDisposable
     }
 
     /// <summary>
-    /// The provider's grant, seen from the consumer. The consumer references the provider's project here,
-    /// so what lets it through is the grant on the loaded project and not one in a package. The tool
-    /// itself does not make project references yet (WP04.3), so the test does.
+    /// The provider's grant, seen from the consumer. There is no package here, so what lets the consumer
+    /// through is the grant on the loaded project.
     /// </summary>
-    [Fact]
-    public async Task InternalsVisibleTo_GivesAnotherLoadedProjectAccess()
+    [Theory]
+    [InlineData("InternalsProvider", "InternalsConsumer")]
+    [InlineData("InternalsConsumer", "InternalsProvider")]
+    public async Task InternalsVisibleTo_GivesAnotherLoadedProjectAccess(string first, string second)
     {
-        var provider = await LoadAsync(CopyFixture("InternalsProvider"));
-        var consumer = await LoadAsync(CopyFixture("InternalsConsumer"));
-        Assert.Equal("InternalsConsumer", Assert.Single(provider.GetProject().InternalsVisibleToModules).Name);
-        ReferenceProject(consumer, provider);
+        var sessions = new[] { await LoadAsync(CopyFixture(first)), await LoadAsync(CopyFixture(second)) };
+        var provider = sessions.Single(s => s.GetProject().Name == "InternalsProvider");
+        var consumer = sessions.Single(s => s.GetProject().Name == "InternalsConsumer");
 
+        Assert.Equal("InternalsConsumer", Assert.Single(provider.GetProject().InternalsVisibleToModules).Name);
+        AssertReferences(consumer, projects: [provider], symbols: []);
         Assert.Empty(await DiagnosticsAsync(consumer));
     }
 
@@ -225,14 +227,13 @@ public sealed class AlProjectWorkspaceTests : IDisposable
     {
         var providerPath = CopyFixture("InternalsProvider");
         TestAnalyzers.SetAppJson(providerPath, "internalsVisibleTo", "[]");
-        var provider = await LoadAsync(providerPath);
+        await LoadAsync(providerPath);
         var consumer = await LoadAsync(CopyFixture("InternalsConsumer"));
-        ReferenceProject(consumer, provider);
 
         Assert.Equal([new("InternalCaller.al", 7, 26, "error", "AL0161")], await DiagnosticsAsync(consumer));
     }
 
-    /// <summary>The way the tool resolves it today: the provider is a package in the consumer's cache.</summary>
+    /// <summary>The same when the provider is not loaded, but a package in the consumer's cache.</summary>
     [AlCompilerFact]
     public async Task InternalsVisibleTo_InAPackageGivesTheConsumerAccess()
     {
@@ -283,11 +284,247 @@ public sealed class AlProjectWorkspaceTests : IDisposable
             "without a probing path");
 
         var configured = CopyFixture("DotNetProject");
+        TestAnalyzers.SetAppJson(configured, "id", $"\"{Guid.NewGuid()}\"");
         WriteSettings(configured, $$"""{ "al.assemblyProbingPaths": "{{probing.Replace('\\', '/')}}" }""");
         DependencySymbolsSpikeTests.AssertAgrees(
             await AlCompiler.CompileAsync(configured, OutputPackage, assemblyProbingPath: probing, ct: _cts.Token),
             await DiagnosticsAsync(await LoadAsync(configured)),
             "with a probing path");
+    }
+
+    // --- Project references between loaded projects ----------------------------------------------
+
+    /// <summary>
+    /// WP04's acceptance: neither project has a package of the dependency, so only the reference to the loaded
+    /// project can resolve its symbols. The order in which the tools happen to ask for them does not matter.
+    /// </summary>
+    [Theory]
+    [InlineData("Dependency", "DependencyConsumer")]
+    [InlineData("DependencyConsumer", "Dependency")]
+    public async Task TwoApps_CompileWithoutMissingSymbolsInEitherOrder(string first, string second)
+    {
+        var sessions = new Dictionary<string, ProjectSession>
+        {
+            [first] = await LoadAsync(CopyFixture(first)),
+            [second] = await LoadAsync(CopyFixture(second)),
+        };
+
+        var consumer = sessions["DependencyConsumer"];
+        AssertReferences(consumer, projects: [sessions["Dependency"]], symbols: []);
+        Assert.Empty(await DiagnosticsAsync(consumer));
+        Assert.Empty(await DiagnosticsAsync(sessions["Dependency"]));
+    }
+
+    /// <summary>
+    /// The last project uses the first one through the one in the middle, which propagates its dependencies.
+    /// Every order: a project in the middle is connected on both sides.
+    /// </summary>
+    [Theory]
+    [InlineData(0, 1, 2)]
+    [InlineData(0, 2, 1)]
+    [InlineData(1, 0, 2)]
+    [InlineData(1, 2, 0)]
+    [InlineData(2, 0, 1)]
+    [InlineData(2, 1, 0)]
+    public async Task AChainOfThree_CompilesInEveryOrder(int first, int second, int third)
+    {
+        string[] chain = [CopyFixture("Dependency"), CopyFixture("DependencyPropagator"), CreatePropagatorConsumer()];
+        var sessions = new ProjectSession[3];
+        foreach (var i in new[] { first, second, third })
+            sessions[i] = await LoadAsync(chain[i]);
+
+        AssertReferences(sessions[0], projects: [], symbols: []);
+        AssertReferences(sessions[1], projects: [sessions[0]], symbols: []);
+        AssertReferences(sessions[2], projects: [sessions[1]], symbols: []);
+        foreach (var session in sessions)
+            Assert.Empty(await DiagnosticsAsync(session));
+    }
+
+    /// <summary>The control for the test above: a dependency that is not propagated stays out of reach, as for <c>al compile</c>.</summary>
+    [AlCompilerFact]
+    public async Task AChainOfThree_WithoutPropagationTheFirstProjectIsOutOfReach()
+    {
+        var dependency = CopyFixture("Dependency");
+        var middle = CopyFixture("DependencyPropagator");
+        TestAnalyzers.SetAppJson(middle, "propagateDependencies", "false");
+        await BuildPackageAsync(dependency, middle);
+        var consumer = CreatePropagatorConsumer();
+        await BuildPackageAsync(dependency, consumer);
+        await BuildPackageAsync(middle, consumer, "middle.app");
+
+        await LoadAsync(dependency);
+        await LoadAsync(middle);
+        var diagnostics = await DiagnosticsAsync(await LoadAsync(consumer));
+
+        Assert.NotEmpty(diagnostics);
+        Assert.Equal(await AlCompiler.CompileAsync(consumer, OutputPackage, ct: _cts.Token), diagnostics);
+    }
+
+    /// <summary>
+    /// The source on disk, not the text that was loaded: an edit of the dependency reaches the next call for
+    /// the consumer, whoever made it. The consumer's own files do not change.
+    /// </summary>
+    [Fact]
+    public async Task AnEditOfTheDependencyOnDisk_ReachesTheNextCallForTheConsumer()
+    {
+        var dependency = CopyFixture("Dependency");
+        var consumer = CopyFixture("DependencyConsumer");
+        await LoadAsync(dependency);
+        Assert.Empty(await DiagnosticsAsync(await LoadAsync(consumer)));
+
+        await ReplaceInFileAsync(dependency, "DependencyMgt.al", "GetDescription", "GetText");
+
+        Assert.Equal(
+            [new("ConsumerMgt.al", 8, 54, "error", "AL0132")],
+            await DiagnosticsAsync(await LoadAsync(consumer)));
+    }
+
+    [Fact]
+    public async Task ADependencyThatIsGoneFromDisk_DoesNotFailTheConsumer()
+    {
+        var dependency = CopyFixture("Dependency");
+        var consumer = CopyFixture("DependencyConsumer");
+        await LoadAsync(dependency);
+        var session = await LoadAsync(consumer);
+        Directory.Delete(dependency, recursive: true);
+
+        Assert.Same(session, await LoadAsync(consumer));
+        Assert.Empty(await DiagnosticsAsync(session));
+    }
+
+    /// <summary>The compiler accepts both entries, and both name the same loaded project.</summary>
+    [Fact]
+    public async Task ADependencyDeclaredTwice_BecomesOneProjectReference()
+    {
+        const string Id = "00000000-0000-0000-0000-000000000006";
+        var consumerPath = CopyFixture("DependencyConsumer");
+        TestAnalyzers.SetAppJson(consumerPath, "dependencies",
+            $"[{DependencyOn(Id, "Dependency")}, {DependencyOn(Id, "Dependency")}, {DependencyOn(Id, "Dependency", "0.9.0.0")}]");
+
+        var consumer = await LoadAsync(consumerPath);
+        var dependency = await LoadAsync(CopyFixture("Dependency"));
+
+        AssertReferences(consumer, projects: [dependency], symbols: []);
+        Assert.Empty(await DiagnosticsAsync(consumer));
+    }
+
+    /// <summary>
+    /// The refused project is on a cycle with both loaded projects. They stay as they were, and once its
+    /// app.json is corrected it loads and connects.
+    /// </summary>
+    [Fact]
+    public async Task ACycle_IsRefusedBeforeTheAdd()
+    {
+        var dependency = CopyFixture("Dependency");
+        var middle = await LoadAsync(CopyFixture("DependencyPropagator"));
+        var consumer = await LoadAsync(CreatePropagatorConsumer());
+        TestAnalyzers.SetAppJson(dependency, "dependencies",
+            $"[{DependencyOn(consumer.GetProject().ProjectDefinition!.AppId.ToString(), "DependencyConsumer")}]");
+        var solution = consumer.Workspace.CurrentSolution;
+
+        var refused = await Assert.ThrowsAsync<ProjectConflictException>(() => LoadAsync(dependency));
+
+        Assert.Equal(ProjectConflictKind.DependencyCycle, refused.Kind);
+        Assert.Equal(dependency, refused.ProjectPath);
+        Assert.Equal([consumer.ProjectPath, middle.ProjectPath], refused.LoadedProjectPaths);
+        Assert.Contains(
+            $"Dependency ({dependency}) -> DependencyConsumer ({consumer.ProjectPath}) -> " +
+            $"DependencyPropagator ({middle.ProjectPath}) -> Dependency.",
+            refused.Message, StringComparison.Ordinal);
+        Assert.Same(solution, consumer.Workspace.CurrentSolution);
+        Assert.Same(consumer, await LoadAsync(consumer.ProjectPath));
+
+        TestAnalyzers.SetAppJson(dependency, "dependencies", "[]");
+        AssertReferences(middle, projects: [await LoadAsync(dependency)], symbols: []);
+        Assert.Empty(await DiagnosticsAsync(consumer));
+    }
+
+    /// <summary>The apps depend on each other, although the loaded one is too old to become a project reference.</summary>
+    [Fact]
+    public async Task ACycle_IsRefusedWhateverTheVersions()
+    {
+        await LoadAsync(CopyFixture("DependencyConsumer"));
+        var dependency = CopyFixture("Dependency");
+        TestAnalyzers.SetAppJson(dependency, "dependencies",
+            $"[{DependencyOn("00000000-0000-0000-0000-000000000007", "DependencyConsumer", "2.0.0.0")}]");
+
+        var refused = await Assert.ThrowsAsync<ProjectConflictException>(() => LoadAsync(dependency));
+
+        Assert.Equal(ProjectConflictKind.DependencyCycle, refused.Kind);
+    }
+
+    /// <summary>The compiler reports this mistake about app.json, and no other project is involved.</summary>
+    [Fact]
+    public async Task AProjectThatDependsOnItself_IsNotRefused()
+    {
+        var project = CopyFixture("Dependency");
+        TestAnalyzers.SetAppJson(project, "dependencies",
+            $"[{DependencyOn("00000000-0000-0000-0000-000000000006", "Dependency")}]");
+
+        var session = await LoadAsync(project);
+
+        AssertReferences(session, projects: [], symbols: ["Dependency"]);
+    }
+
+    /// <summary>
+    /// The refusal is what keeps the consumer compiling: with both projects referenced it does not
+    /// (<c>SecondAdd_ReferencingBothBreaksTheConsumer</c> in <see cref="LateAddedProjectSpikeTests"/>).
+    /// </summary>
+    [Fact]
+    public async Task ASecondFolderWithTheSameAppId_IsRefusedAndTheFirstProjectStays()
+    {
+        var consumer = await LoadAsync(CopyFixture("DependencyConsumer"));
+        var first = await LoadAsync(CopyFixture("Dependency"));
+        var second = CopyFixture("Dependency");
+        var solution = consumer.Workspace.CurrentSolution;
+
+        var refused = await Assert.ThrowsAsync<ProjectConflictException>(() => LoadAsync(second));
+
+        Assert.Equal(ProjectConflictKind.DuplicateAppId, refused.Kind);
+        Assert.Equal(second, refused.ProjectPath);
+        Assert.Equal([first.ProjectPath], refused.LoadedProjectPaths);
+        Assert.Contains(second, refused.Message, StringComparison.Ordinal);
+        Assert.Contains(first.ProjectPath, refused.Message, StringComparison.Ordinal);
+        Assert.Same(solution, consumer.Workspace.CurrentSolution);
+        Assert.Same(first, await LoadAsync(first.ProjectPath));
+        AssertReferences(consumer, projects: [first], symbols: []);
+        Assert.Empty(await DiagnosticsAsync(consumer));
+    }
+
+    /// <summary>The empty app ID is what the compiler reads when app.json has no id. It identifies nothing.</summary>
+    [Fact]
+    public async Task ProjectsWithoutAnAppId_AreNotDuplicates()
+    {
+        string[] projects = [CopyFixture("MinimalProject"), CopyFixture("AppJsonOptionsProject")];
+        foreach (var project in projects)
+            TestAnalyzers.SetAppJson(project, "id", $"\"{Guid.Empty}\"");
+
+        var first = await LoadAsync(projects[0]);
+        var second = await LoadAsync(projects[1]);
+
+        Assert.Equal([first.ProjectId, second.ProjectId], first.Workspace.CurrentSolution.ProjectIds);
+    }
+
+    /// <summary>
+    /// The gate of <see cref="AlProjectWorkspace.GetCompilationAsync"/> covers the loaded projects that a
+    /// project depends on: the compiler loads their packages with it, and not later, when another project
+    /// can have pointed the shared loader at its own cache. The dependency finds its package here although
+    /// its cache is gone by the time it is compiled itself.
+    /// </summary>
+    [AlCompilerFact]
+    public async Task ACompilation_LoadsThePackagesOfTheLoadedDependenciesToo()
+    {
+        var middlePath = CopyFixture("DependencyPropagator");
+        TestAnalyzers.SetAppJson(middlePath, "propagateDependencies", "false");
+        await BuildPackageAsync(CopyFixture("Dependency"), middlePath);
+        var middle = await LoadAsync(middlePath);
+        var consumer = await LoadAsync(CreatePropagatorConsumer());
+        AssertReferences(consumer, projects: [middle], symbols: []);
+
+        await consumer.GetCompilationAsync(_cts.Token);
+        Directory.Delete(Path.Combine(middlePath, ".alpackages"), recursive: true);
+
+        Assert.Empty(await DiagnosticsAsync(middle));
     }
 
     // --- One workspace ---------------------------------------------------------------------------
@@ -367,6 +604,34 @@ public sealed class AlProjectWorkspaceTests : IDisposable
         Assert.Same(session, await LoadAsync(project));
         Assert.Same(session, await LoadAsync(project + Path.AltDirectorySeparatorChar));
         Assert.Equal([session.ProjectId], session.Workspace.CurrentSolution.ProjectIds);
+    }
+
+    /// <summary>A refusal of the second folder, for its app ID, would show that it was taken for another project.</summary>
+    [CaseSensitivityFact(caseSensitive: false)]
+    public async Task AnotherCasing_IsTheSameProjectWhereTheFileSystemIgnoresCase()
+    {
+        var project = CopyFixture("AppJsonOptionsProject");
+
+        var session = await LoadAsync(project);
+
+        Assert.Same(session, await LoadAsync(project.ToUpperInvariant()));
+        Assert.Equal([session.ProjectId], session.Workspace.CurrentSolution.ProjectIds);
+    }
+
+    [CaseSensitivityFact(caseSensitive: true)]
+    public async Task AnotherCasing_IsAnotherProjectWhereTheFileSystemIsCaseSensitive()
+    {
+        var parent = Path.GetDirectoryName(CopyFixture("MinimalProject"))!;
+        string lower = Path.Combine(parent, "app"), upper = Path.Combine(parent, "APP");
+        TestAnalyzers.CopyDirectory(TestAnalyzers.GetFixturePath("MinimalProject"), lower);
+        TestAnalyzers.CopyDirectory(TestAnalyzers.GetFixturePath("AppJsonOptionsProject"), upper);
+
+        var first = await LoadAsync(lower);
+        var second = await LoadAsync(upper);
+
+        Assert.Equal("TestFixture", first.GetProject().Name);
+        Assert.Equal("AppJsonOptions", second.GetProject().Name);
+        Assert.Equal([first.ProjectId, second.ProjectId], first.Workspace.CurrentSolution.ProjectIds);
     }
 
     /// <summary>
@@ -493,14 +758,16 @@ public sealed class AlProjectWorkspaceTests : IDisposable
         return ReportedDiagnostic.From(session.ProjectPath, compilation.GetDiagnostics(_cts.Token));
     }
 
-    /// <summary>Replaces the symbol references of <paramref name="consumer"/> by a reference to the loaded project.</summary>
-    private static void ReferenceProject(ProjectSession consumer, ProjectSession provider)
+    private static void AssertReferences(ProjectSession session, ProjectSession[] projects, string[] symbols)
     {
-        var solution = consumer.Workspace.CurrentSolution
-            .WithProjectSymbolReferences(consumer.ProjectId, [])
-            .AddProjectReference(consumer.ProjectId, new ProjectReference(provider.ProjectId, provider.GetProject().FilePath));
-        Assert.True(consumer.Workspace.TryApplyChanges(solution));
+        Assert.Equal(
+            projects.Select(p => p.ProjectId),
+            session.GetProject().ProjectReferences.Select(reference => reference.ProjectId));
+        Assert.Equal(symbols, session.GetProject().SymbolReferences.Select(reference => reference.Name));
     }
+
+    private static string DependencyOn(string id, string name, string version = "1.0.0.0") =>
+        $$"""{ "id": "{{id}}", "name": "{{name}}", "publisher": "ALCops", "version": "{{version}}" }""";
 
     /// <summary>
     /// The control of the gap tests: loaded on its own, the project reports what <c>al compile</c> reports,
@@ -577,5 +844,30 @@ public sealed class AlProjectWorkspaceTests : IDisposable
     {
         Directory.CreateDirectory(Path.Combine(project, ".vscode"));
         File.WriteAllText(Path.Combine(project, ".vscode", "settings.json"), json);
+    }
+}
+
+/// <summary>Runs only where the volume of the test projects does, or does not, tell two casings of a path apart.</summary>
+internal sealed class CaseSensitivityFactAttribute : FactAttribute
+{
+    private static readonly bool IsCaseSensitive = Probe();
+
+    public CaseSensitivityFactAttribute(bool caseSensitive)
+    {
+        if (caseSensitive != IsCaseSensitive)
+            Skip = $"The file system {(IsCaseSensitive ? "is case-sensitive" : "ignores case")} here.";
+    }
+
+    private static bool Probe()
+    {
+        var folder = Directory.CreateTempSubdirectory("alcops-casing-");
+        try
+        {
+            return !Directory.Exists(folder.FullName.ToUpperInvariant());
+        }
+        finally
+        {
+            folder.Delete();
+        }
     }
 }

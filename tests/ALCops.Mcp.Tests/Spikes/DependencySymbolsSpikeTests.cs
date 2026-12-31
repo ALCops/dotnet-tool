@@ -151,6 +151,8 @@ public sealed class DependencySymbolsSpikeTests : IDisposable
         foreach (var (property, value) in OptionsUnderTest)
         {
             var project = CreateOptionsProject(property, value);
+            // The server refuses a second loaded project with the same app ID.
+            TestAnalyzers.SetAppJson(project, "id", $"\"{Guid.NewGuid()}\"");
             await ApplyManifestOptionsAsync(project);
 
             AssertAgrees(await CompileAsync(project), await ToolDiagnosticsAsync(project),

@@ -116,4 +116,14 @@ internal static class ProjectScope
     /// trailing separator, which <see cref="Path.GetFullPath(string)"/> keeps.
     /// </summary>
     internal static string Normalize(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+
+    /// <summary>
+    /// Compares two project folders after <see cref="Normalize"/>. Two spellings that differ only in case are one
+    /// folder on Windows and macOS, and two folders on Linux. This follows the default of the system, not the
+    /// volume: a case-sensitive macOS volume is not recognized.
+    /// </summary>
+    internal static StringComparer PathComparer { get; } =
+        OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+            ? StringComparer.OrdinalIgnoreCase
+            : StringComparer.Ordinal;
 }

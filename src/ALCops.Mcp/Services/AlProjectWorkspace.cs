@@ -73,9 +73,135 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
     /// <summary>
     /// Adds the project, its documents included, in one step under the workspace's own lock. Not
     /// <see cref="Workspace.TryApplyChanges"/>, which refuses a solution that another project's add or
-    /// refresh has overtaken.
+    /// refresh has overtaken. Its dependencies stay symbol references until
+    /// <see cref="SynchronizeProjectReferences"/>. One add at a time: the caller has the gate.
     /// </summary>
-    public void AddProject(ProjectInfo projectInfo) => OnProjectAdded(projectInfo);
+    /// <exception cref="ProjectConflictException">
+    /// A loaded project has the same app ID, or depends on this one while this one depends on it. The
+    /// workspace itself accepts both. Nothing is added.
+    /// </exception>
+    public void AddProject(ProjectInfo projectInfo)
+    {
+        ThrowIfConflicting(projectInfo);
+        OnProjectAdded(projectInfo);
+    }
+
+    /// <summary>
+    /// Makes a project reference of every symbol reference that a loaded project satisfies, by app ID and
+    /// version, so that the project compiles against the source and no longer against a package. The
+    /// compiler's workspace never does this itself, so it has to run after every add. Does nothing when
+    /// there is nothing to connect. One call at a time, as for <see cref="AddProject"/>; a refresh may run
+    /// meanwhile.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The references would make a cycle. Nothing is changed.</exception>
+    public void SynchronizeProjectReferences()
+    {
+        var solution = CurrentSolution;
+        var satisfied = (
+            from project in solution.Projects
+            from symbol in project.SymbolReferences
+            from target in solution.Projects
+            where target.Id != project.Id && IsSatisfiedBy(symbol, target)
+            select (Project: project, Symbol: symbol, Target: target)).ToList();
+
+        // app.json can name one dependency twice, with two versions.
+        var added = satisfied
+            .DistinctBy(s => (s.Project.Id, s.Target.Id))
+            .Where(s => s.Project.ProjectReferences.All(r => r.ProjectId != s.Target.Id))
+            .Select(s => (s.Project, s.Target, Reference: new ProjectReference(s.Target.Id, s.Target.FilePath!)))
+            .ToList();
+
+        // Looks for a cycle in the references together, before the first one is applied.
+        _ = added.Aggregate(solution, (fork, a) => fork.AddProjectReference(a.Project.Id, a.Reference));
+
+        // Not TryApplyChanges, for the same reason as in AddProject. In between, a project has both
+        // references, and then the project wins over the package.
+        foreach (var (project, target, reference) in added)
+        {
+            OnProjectReferenceAdded(project.Id, reference);
+            Console.Error.WriteLine($"{FolderOf(project)} now compiles against the source of {target.Name} in {FolderOf(target)}.");
+        }
+
+        foreach (var (project, symbol, _) in satisfied)
+            OnSymbolReferenceRemoved(project.Id, symbol);
+    }
+
+    private static bool IsSatisfiedBy(SymbolReferenceSpecification symbol, Project project) =>
+        project.ProjectDefinition is { } app
+        && HasAppId(app, symbol.AppId)
+        && symbol.IsSatisfiedBy(app.Publisher, app.Name, app.AppId, app.Version);
+
+    /// <summary>An app.json without an id gives the empty one, which identifies nothing.</summary>
+    private static bool HasAppId(ProjectDefinition? app, Guid appId) => appId != Guid.Empty && app?.AppId == appId;
+
+    private static string FolderOf(Project project) => Path.GetDirectoryName(project.FilePath)!;
+
+    private void ThrowIfConflicting(ProjectInfo added)
+    {
+        var solution = CurrentSolution;
+        var app = added.ProjectDefinition!;
+        var folder = Path.GetDirectoryName(added.FilePath)!;
+
+        if (solution.Projects.FirstOrDefault(p => HasAppId(p.ProjectDefinition, app.AppId)) is { } duplicate)
+        {
+            throw new ProjectConflictException(
+                ProjectConflictKind.DuplicateAppId,
+                folder,
+                [FolderOf(duplicate)],
+                $"Cannot load {folder}: its app ID {app.AppId} is also the app ID of {FolderOf(duplicate)}, which is " +
+                "loaded already. Two projects with one app ID cannot be loaded together. Give one of them another id " +
+                "in app.json, or restart the server to use the other folder.");
+        }
+
+        if (FindCycle(solution, added) is { } cycle)
+        {
+            var steps = cycle.Select(p => $"{p.Name} ({FolderOf(p)})");
+            throw new ProjectConflictException(
+                ProjectConflictKind.DependencyCycle,
+                folder,
+                [.. cycle.Select(FolderOf)],
+                $"Cannot load {folder}: its dependencies make a cycle with the loaded projects: " +
+                $"{string.Join(" -> ", [$"{added.Name} ({folder})", .. steps, added.Name])}. " +
+                "Remove one of these dependencies from app.json.");
+        }
+    }
+
+    /// <summary>
+    /// The loaded projects between <paramref name="added"/> and itself, in the order of the dependencies, or
+    /// null. By app ID only: a project that is too old to satisfy a dependency is on the cycle as well. A
+    /// project that depends on itself is not a cycle here; the compiler reports that about app.json.
+    /// </summary>
+    private static List<Project>? FindCycle(Solution solution, ProjectInfo added)
+    {
+        var visited = new HashSet<ProjectId>();
+        var path = new List<Project>();
+
+        return Loaded(added.SymbolReferences).Any(LeadsBack) ? path : null;
+
+        bool LeadsBack(Project project)
+        {
+            if (!visited.Add(project.Id))
+                return false;
+
+            path.Add(project);
+            if (project.SymbolReferences.Any(r => HasAppId(added.ProjectDefinition, r.AppId))
+                || project.ProjectReferences.Select(r => solution.GetProject(r.ProjectId)!)
+                    .Concat(Loaded(project.SymbolReferences))
+                    .Any(LeadsBack))
+            {
+                return true;
+            }
+
+            path.RemoveAt(path.Count - 1);
+            return false;
+        }
+
+        IEnumerable<Project> Loaded(IEnumerable<SymbolReferenceSpecification> references) =>
+            from reference in references
+            from project in solution.Projects
+            where HasAppId(project.ProjectDefinition, reference.AppId)
+            select project;
+    }
 
     public Task AddDocumentAsync(DocumentInfo info) => OnDocumentAdded(info);
 
@@ -90,7 +216,8 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
     /// The compiler loads them on first use, through one loader for the whole workspace that is pointed
     /// at one project's package cache at a time. Two projects that load at the same moment can therefore
     /// look in each other's cache, and a package missed that way stays missing. So the load happens here,
-    /// one project at a time; later compilations of the project reuse what it found.
+    /// one project at a time; later compilations of the project reuse what it found. The lookup loads the
+    /// references of the loaded projects it depends on as well.
     /// </para>
     /// </summary>
     public async ValueTask<Compilation> GetCompilationAsync(Project project, CancellationToken ct)
