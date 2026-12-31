@@ -121,9 +121,9 @@ public sealed class AlMcpProxyStartupTests : IDisposable
 
     /// <summary>
     /// Proves that the readiness poll honours cancellation. The stop is requested while the start is
-    /// held before the launch, so the poll begins with a cancelled token: it must give up at once, and
-    /// its "answering" line can only appear when it ignored the token and sat out almcp's boot. How fast
-    /// almcp boots does not matter. That the child is killed is for
+    /// held before the launch, so the poll begins with a cancelled token and must give up at once. One that
+    /// ignores the token sits out almcp's boot and ends in its "answering" line, or in a failed start
+    /// when almcp never answers. How fast almcp boots does not matter. That the child is killed is for
     /// <see cref="StopAsync_DuringStartup_CancelsAndStopsChild"/>.
     /// </summary>
     [AlMcpFact]
@@ -131,7 +131,8 @@ public sealed class AlMcpProxyStartupTests : IDisposable
     {
         var logger = new CapturingLogger();
         var proxy = AlMcpFixture.CreateProxy(logger, out var projectDir);
-        var startup = NewStartup(proxy);
+        var startupLogger = new CapturingLogger<AlMcpProxyStartup>();
+        var startup = new AlMcpProxyStartup(proxy, startupLogger);
 
         using var launch = new ManualResetEventSlim();
         HoldStartAt(logger, LaunchingLine, launch);
@@ -142,8 +143,13 @@ public sealed class AlMcpProxyStartupTests : IDisposable
             await startup.StartAsync(Cts.Token);
 
             // The line is captured before the hold, so once it is here the start cannot get past it.
-            while (!logger.Lines.Any(l => l.StartsWith(LaunchingLine, StringComparison.Ordinal)))
+            while (!logger.Lines.Any(l => l.StartsWith(LaunchingLine, StringComparison.Ordinal))
+                && !proxy.Ready.IsCompleted)
+            {
                 await Task.Delay(10, Cts.Token);
+            }
+
+            Assert.False(proxy.Ready.IsCompleted, "the start ended before it launched almcp");
 
             // StopAsync has cancelled the start by the time it returns its task, which then waits for
             // the held start: open the gate before awaiting it.
@@ -153,8 +159,10 @@ public sealed class AlMcpProxyStartupTests : IDisposable
             await stop.WaitAsync(HangGuard);
 
             // Ready is false even when the readiness poll ignores the cancellation, because the cancelled
-            // token stops the start one step later. Only the poll's own line shows the difference.
+            // token stops the start one step later. Only the logs show the difference: a cancelled start
+            // is silent, a poll that ran on logs its answer or makes the start fail.
             Assert.DoesNotContain(logger.Lines, l => l.StartsWith(AnsweringLine, StringComparison.Ordinal));
+            Assert.Empty(startupLogger.Lines);
             Assert.True(proxy.Ready.IsCompleted);
             Assert.False(await proxy.Ready);
         }
