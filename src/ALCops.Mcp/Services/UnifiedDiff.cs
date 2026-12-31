@@ -117,7 +117,7 @@ internal static class UnifiedDiff
 
         public bool IsUnterminated(int index) => MissingFinalNewline && index == Lines.Length - 1;
 
-          public static Side Of(string text)
+        public static Side Of(string text)
         {
             var lines = new List<string>();
             var start = 0;
