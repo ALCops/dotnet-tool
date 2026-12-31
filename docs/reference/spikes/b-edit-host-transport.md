@@ -19,7 +19,7 @@ D14 stands. What it leaves to WP09 is under [For WP09](#for-wp09).
 
 ## Method
 
-The tests are in `tests/ALCops.Mcp.Tests/Spikes/EditHostTransportSpikeTests.cs` (`dotnet test --filter "Spike=b"`). Each one starts `EditHost/edit-host.cjs`, a throwaway Node server, on an endpoint of its own, and connects to it from .NET.
+The tests are in `tests/ALCops.Mcp.Tests/Spikes/EditHostTransportSpikeTests.cs` (`dotnet test --filter "Spike=b"`). The tests that need a server start `EditHost/edit-host.cjs`, a throwaway Node server, on an endpoint of their own.
 
 - **The server** passes its argument to `net.Server.listen` as it is, reads one JSON-RPC message per line, and prints whether it listens or why not.
 - **The client** is `NamedPipeClientStream` on Windows and `Socket` with `UnixDomainSocketEndPoint` elsewhere. On Linux and macOS, the large message, the handshake and the tests with a server that is gone run over both classes.
