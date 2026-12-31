@@ -2,7 +2,8 @@ name: Build and Test
 
 # Reusable: build and test at the lowest supported BC DevTools version on Ubuntu, Windows
 # and macOS, then run the prebuilt Ubuntu test binary against every newer DevTools version
-# with the three DevTools DLLs hot-swapped (the compatibility matrix).
+# with the three DevTools DLLs hot-swapped (the compatibility matrix). The formatting is
+# verified in a job of its own.
 
 on:
   workflow_call:
@@ -25,7 +26,7 @@ on:
         description: "The lowest stable BC DevTools version (the compile floor)"
         value: ${{ jobs.setup.outputs.lowest-version }}
       required-result:
-        description: "success when the required legs passed, failure when not, empty when nothing was built. With publish-report any failed test, informational legs included, makes it failure. An informational job without a runner turns the workflow's result into 'abandoned', and an abandoned workflow does not pass outputs on, which is why ci-result in pull-request.yml reads the conclusion of the job 'Required legs' instead"
+        description: "success when the required jobs passed (floor on Ubuntu and Windows, formatting, collected results), failure when not, empty when nothing was built. With publish-report any failed test, informational legs included, makes it failure. An informational job without a runner turns the workflow's result into 'abandoned', and an abandoned workflow does not pass outputs on, which is why ci-result in pull-request.yml reads the conclusion of the job 'Required legs' instead"
         value: ${{ jobs.verdict.outputs.result }}
   workflow_dispatch:
 
@@ -131,12 +132,28 @@ jobs:
           path: tests/ALCops.Mcp.Tests/bin/Release/net10.0/
           retention-days: 1
 
-      # Last, so a formatting error does not hide the test results. BcDevToolsVersion makes the
-      # format workspace see the DevTools version that the build above restored.
+  # A job of its own, and not a dependency of the version matrix, so a formatting error turns
+  # the verdict red without hiding any test result.
+  format:
+    name: Verify formatting
+    needs: setup
+    runs-on: ubuntu-latest
+    env:
+      # MSBuild reads it as a property: restore and format use the same DevTools floor as the build.
+      BcDevToolsVersion: ${{ needs.setup.outputs.lowest-version }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Restore
+        run: dotnet restore
+
       - name: Verify formatting
-        if: matrix.os == 'ubuntu-latest'
-        env:
-          BcDevToolsVersion: ${{ needs.setup.outputs.lowest-version }}
         run: dotnet format --verify-no-changes --no-restore
 
   # macOS is informational until the almcp-backed test of issue #27 is deterministic there
@@ -279,14 +296,15 @@ jobs:
           fail-on-error: true
           fail-on-empty: true
 
-  # What a caller gates on. The macOS leg and the version matrix are informational: their
-  # results are printed and not judged. With publish-report, though, the report job fails on
+  # What a caller gates on: the floor on Ubuntu and Windows, the formatting and the collected
+  # results. The macOS leg and the version matrix are informational: their results are printed
+  # and not judged. With publish-report, though, the report job fails on
   # any failed test, informational legs included, and so does this one.
   verdict:
     runs-on: ubuntu-latest
     # ci-result in pull-request.yml finds this job by its name (REQUIRED_JOB there).
     name: Required legs
-    needs: [setup, build, build-macos, test, report]
+    needs: [setup, build, format, build-macos, test, report]
     if: always() && needs.setup.result != 'skipped'
     outputs:
       result: ${{ steps.evaluate.outputs.result }}
@@ -296,15 +314,16 @@ jobs:
         shell: bash
         env:
           BUILD: ${{ needs.build.result }}
+          FORMAT: ${{ needs.format.result }}
           REPORT: ${{ needs.report.result }}
           MACOS: ${{ needs.build-macos.result }}
           MATRIX: ${{ needs.test.result }}
         run: |
-          echo "required: floor on Ubuntu and Windows: $BUILD, collected results: $REPORT"
+          echo "required: floor on Ubuntu and Windows: $BUILD, formatting: $FORMAT, collected results: $REPORT"
           # continue-on-error reports a failed leg as success here; its own check shows the failure.
           echo "informational (success = it ran, tests may have failed): floor on macOS: $MACOS, version matrix: $MATRIX"
           result=failure
-          if [ "$BUILD" = "success" ] && [ "$REPORT" = "success" ]; then
+          if [ "$BUILD" = "success" ] && [ "$FORMAT" = "success" ] && [ "$REPORT" = "success" ]; then
             result=success
           fi
           echo "result=$result" | tee -a "$GITHUB_OUTPUT"

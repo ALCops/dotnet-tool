@@ -39,13 +39,13 @@ dotnet pack src/ALCops.Mcp/ALCops.Mcp.csproj --configuration Release --output ./
 
 ### Quality gates
 
-Every warning is a build error: compiler, .NET analyzers (`latest-recommended`), Roslynator, `xunit.analyzers` and the enforced code styles. `dotnet format --verify-no-changes` must pass as well; CI runs it on the Ubuntu floor leg. The files come from `../Analyzers/`, and each states where it differs.
+Every warning is a build error: compiler, .NET analyzers (`latest-recommended`), Roslynator, `xunit.analyzers` and the enforced code styles. `dotnet format --verify-no-changes` must pass as well; CI runs it in a job of its own ("Verify formatting"). The files come from `../Analyzers/`, and each states where it differs.
 
 - `Directory.Build.props`: the settings and analyzer packages every project shares.
 - `Directory.Packages.props`: every `PackageReference` version. Never put `Version=` in a csproj; only the BC DevTools `PackageDownload` keeps its version there (`BcDevToolsVersion`).
 - `.editorconfig`: code style and rule-wide exceptions, each with a reason. A single-site exception is a `#pragma` with a reason.
 
-On Windows, `dotnet format` writes CRLF into the lines it changes; git stores LF (`.gitattributes`).
+`.editorconfig` pins LF for `.cs` files, so `dotnet format` writes LF on Windows too; git stores LF (`.gitattributes`), but does not normalize `tests/**/Contracts/**` and `tests/**/Fixtures/**`.
 
 ### BC DevTools dependency
 
