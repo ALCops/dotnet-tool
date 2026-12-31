@@ -25,5 +25,14 @@ catch (InvalidOperationException ex)
 
 // Host setup is in a separate method to ensure the assembly resolver is registered
 // before JIT compilation encounters types that reference Nav.CodeAnalysis.
-await McpHost.RunAsync(args, toolsLocator, options);
+try
+{
+    await McpHost.RunAsync(args, toolsLocator, options);
+}
+finally
+{
+    // The guard holds a line until it is complete; do not lose the last one.
+    Console.Out.Flush();
+}
+
 return 0;

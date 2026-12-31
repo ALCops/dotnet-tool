@@ -53,6 +53,19 @@ public sealed class StandardOutputGuardTests
         }
     }
 
+    [AlMcpFact]
+    public async Task BuiltTool_UnfinishedLine_IsInTheLogAfterANormalStop()
+    {
+        var run = await BuiltTool.RunAsync(AlMcpFixture.BcToolsPath!, [], new Dictionary<string, string>
+        {
+            ["DOTNET_STARTUP_HOOKS"] = BuiltTool.LoadProbe,
+            ["ALCOPS_LOADPROBE_STDOUT"] = "unfinished",
+        });
+
+        BuiltTool.AssertOnlyProtocolOnStdout(run);
+        Assert.Contains(StandardOutputGuard.Prefix + "unfinished", run.StandardError, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Write_PutsThePrefixBeforeEveryLine()
     {

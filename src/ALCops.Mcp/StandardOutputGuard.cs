@@ -6,6 +6,7 @@ namespace ALCops.Mcp;
 /// Stands in for <see cref="Console.Out"/> and writes every line to <paramref name="target"/> behind
 /// <see cref="Prefix"/>. A line goes out in one piece once it is complete, so what other threads write to stderr
 /// does not end up in the middle of it; <see cref="Flush"/> ends an unfinished line.
+/// An unfinished line is lost when the process dies without a flush.
 /// </summary>
 internal sealed class StandardOutputGuard(TextWriter target) : TextWriter
 {

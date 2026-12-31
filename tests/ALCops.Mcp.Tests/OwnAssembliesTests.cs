@@ -22,8 +22,6 @@ public sealed class OwnAssembliesTests(ITestOutputHelper output)
     private static readonly string[] OwnAssemblies =
         ["ModelContextProtocol.Core", "ModelContextProtocol", "Microsoft.Extensions.AI.Abstractions"];
 
-    private static readonly string LoadProbe = Path.Combine(AppContext.BaseDirectory, "load-probe", "ALCops.Mcp.LoadProbe.dll");
-
     private sealed record LoadedAssembly(string Name, Version Version, string Path)
     {
         public string Folder => System.IO.Path.GetDirectoryName(Path)!;
@@ -36,9 +34,10 @@ public sealed class OwnAssembliesTests(ITestOutputHelper output)
     public async Task BuiltTool_LoadsItsOwnSdkCopies_NotTheDevToolsCopies()
     {
         var devToolsFolder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(AlMcpFixture.BcToolsPath!));
-        Assert.Empty(Directory.GetFiles(BuiltTool.Folder, "Microsoft.Dynamics.Nav.*.dll", SearchOption.AllDirectories));
 
+        // First, because it says so when the build did not copy the tool.
         var loaded = await RunToolAsync(devToolsFolder);
+        Assert.Empty(Directory.GetFiles(BuiltTool.Folder, "Microsoft.Dynamics.Nav.*.dll", SearchOption.AllDirectories));
 
         // The control: the fallback was active, so the DevTools copies were within reach.
         AssertLoadedFrom(devToolsFolder, "Microsoft.Dynamics.Nav.CodeAnalysis", loaded);
@@ -75,7 +74,8 @@ public sealed class OwnAssembliesTests(ITestOutputHelper output)
     /// <summary>Asks the tool for its tools and returns what it loaded.</summary>
     private static async Task<IReadOnlyList<LoadedAssembly>> RunToolAsync(string devToolsFolder)
     {
-        var run = await BuiltTool.RunAsync(devToolsFolder, [("tools/list", new { })], startupHook: LoadProbe);
+        var run = await BuiltTool.RunAsync(devToolsFolder, [("tools/list", new { })],
+            new Dictionary<string, string> { ["DOTNET_STARTUP_HOOKS"] = BuiltTool.LoadProbe });
         BuiltTool.AssertOnlyProtocolOnStdout(run);
         Assert.Contains("\"list_rules\"", Assert.Single(run.Answers).GetRawText());
 

@@ -19,6 +19,9 @@ internal static class BuiltTool
     // A ceiling for a hung process, not an expectation.
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(120);
 
+    /// <summary>The startup hook that reports what the tool loads, and can write to its stdout.</summary>
+    public static readonly string LoadProbe = Path.Combine(AppContext.BaseDirectory, "load-probe", "ALCops.Mcp.LoadProbe.dll");
+
     public static readonly string Folder = Path.Combine(AppContext.BaseDirectory, "built-tool");
 
     /// <summary>
@@ -28,7 +31,8 @@ internal static class BuiltTool
     /// the tool does not answer every request and stop by itself.
     /// </summary>
     public static async Task<BuiltToolRun> RunAsync(
-        string devToolsFolder, IReadOnlyList<(string Method, object Params)> requests, string? startupHook = null)
+        string devToolsFolder, IReadOnlyList<(string Method, object Params)> requests,
+        IReadOnlyDictionary<string, string>? environment = null)
     {
         Assert.True(File.Exists(Path.Combine(Folder, "ALCops.Mcp.dll")), $"The build did not copy the tool to {Folder}.");
 
@@ -49,8 +53,8 @@ internal static class BuiltTool
         ];
         foreach (var argument in arguments)
             startInfo.ArgumentList.Add(argument);
-        if (startupHook is not null)
-            startInfo.Environment["DOTNET_STARTUP_HOOKS"] = startupHook;
+        foreach (var (name, value) in environment ?? new Dictionary<string, string>())
+            startInfo.Environment[name] = value;
 
         var answers = new List<JsonElement>();
         var standardOutput = new List<string>();
