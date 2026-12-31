@@ -30,6 +30,15 @@ insert_final_newline = unset
 trim_trailing_whitespace = unset
 generated_code = true
 
+# Verify writes these files; an editor must not reformat them.
+[*.{received,verified}.*]
+charset = unset
+end_of_line = lf
+indent_style = unset
+indent_size = unset
+insert_final_newline = false
+trim_trailing_whitespace = false
+
 [*.{csproj,props,targets,resx}]
 indent_size = 4
 

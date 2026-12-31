@@ -483,6 +483,9 @@ $RECYCLE.BIN/
 # Vim temporary swap files
 *.swp
 
+# Verify: the output of a failed snapshot test (tests/README.md)
+*.received.*
+
 # BC Development Tools (local dev — symlinked or downloaded)
 Microsoft.Dynamics.BusinessCentral.Development.Tools/
 
