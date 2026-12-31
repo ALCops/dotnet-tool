@@ -1,4 +1,5 @@
 using Microsoft.Dynamics.Nav.CodeAnalysis;
+using Microsoft.Dynamics.Nav.CodeAnalysis.CommandLine;
 using Microsoft.Dynamics.Nav.CodeAnalysis.Diagnostics;
 using Microsoft.Dynamics.Nav.CodeAnalysis.Text;
 using Microsoft.Dynamics.Nav.CodeAnalysis.Workspaces;
@@ -24,22 +25,20 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
     public override bool CanApplyChange(ApplyChangesKind feature) => true;
 
     /// <summary>
-    /// Describes the project at <paramref name="projectPath"/> (absolute) as its app.json declares it,
-    /// without documents and without adding it. Every dependency is a symbol reference that is looked up
+    /// Describes the project at <paramref name="projectPath"/> (absolute) as <paramref name="appJson"/>, the
+    /// text of its app.json, declares it, without documents and without adding it. Every dependency is a symbol reference that is looked up
     /// in <paramref name="packageCachePaths"/>. What the compiler has to say about app.json goes into
     /// <paramref name="diagnostics"/>.
     /// </summary>
     /// <exception cref="InvalidOperationException">The compiler cannot read app.json.</exception>
     public ProjectInfo CreateProject(
         string projectPath,
+        string appJson,
         IReadOnlyList<string> packageCachePaths,
         IReadOnlyList<string> assemblyProbingPaths,
         List<Diagnostic> diagnostics)
     {
-        var manifest = LoadProjectManifest(projectPath, diagnostics).Manifest
-            ?? throw new InvalidOperationException(
-                $"The compiler cannot read {Path.Combine(projectPath, "app.json")}: " +
-                string.Join("; ", diagnostics.Select(d => d.GetMessage())));
+        var manifest = ReadManifest(projectPath, appJson, diagnostics);
 
         return CreateProjectInfo(
             projectPath,
@@ -51,6 +50,24 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
             internalsVisibleToModules: manifest.AppManifest.GetInternalsVisibleToModules(),
             probingFolders: [.. assemblyProbingPaths],
             projectDefinition: CreateProjectDefinitionFromManifest(manifest));
+    }
+
+    /// <summary>
+    /// What <see cref="FileBasedWorkspace.LoadProjectManifest"/> does, on a text instead of the file. That
+    /// helper reads app.json itself, and never returns when a save has truncated it since the caller
+    /// checked it.
+    /// </summary>
+    private static ProjectManifest ReadManifest(string projectPath, string appJson, List<Diagnostic> diagnostics)
+    {
+        var appJsonPath = Path.Combine(projectPath, "app.json");
+        var props = ProjectManifestProps.LoadFromFile(projectPath, diagnostics);
+        var manifest = ProjectManifest.ReadFromString(appJsonPath, appJson, props, diagnostics)
+            ?? throw new InvalidOperationException(
+                $"The compiler cannot read {appJsonPath}: " +
+                string.Join("; ", diagnostics.Select(d => d.GetMessage())));
+
+        manifest.AppManifest.Validate(appJsonPath, new RelativeFileSystem(projectPath), diagnostics);
+        return manifest;
     }
 
     /// <summary>

@@ -102,11 +102,11 @@ public sealed class ProjectLoader
         if (alFiles.Length == 0)
             throw new InvalidOperationException($"No .al files found in {projectPath}");
 
-        await CheckAppJsonAsync(appJsonPath, ct);
+        var appJson = await ReadAppJsonAsync(appJsonPath, ct);
 
         var diagnostics = new List<Diagnostic>();
         var projectInfo = workspace.CreateProject(
-            projectPath, FindPackageCachePaths(projectPath), FindAssemblyProbingPaths(projectPath), diagnostics);
+            projectPath, appJson, FindPackageCachePaths(projectPath), FindAssemblyProbingPaths(projectPath), diagnostics);
 
         foreach (var diagnostic in diagnostics.Where(d => d.Severity >= DiagnosticSeverity.Warning))
             Console.Error.WriteLine($"Warning: {appJsonPath}: {diagnostic.Id}: {diagnostic.GetMessage()}");
@@ -133,15 +133,17 @@ public sealed class ProjectLoader
     }
 
     /// <summary>
-    /// Fails when app.json is not complete JSON. The compiler's own reader never returns from a file that
-    /// ends too early, such as one that is being saved.
+    /// The text of app.json. Fails when it is not complete JSON: the compiler's own reader never returns
+    /// from a text that ends too early, such as a file that is being saved. So the compiler must get this
+    /// text and not read the file again.
     /// </summary>
-    private static async Task CheckAppJsonAsync(string appJsonPath, CancellationToken ct)
+    internal static async Task<string> ReadAppJsonAsync(string appJsonPath, CancellationToken ct)
     {
+        var text = await File.ReadAllTextAsync(appJsonPath, ct);
         try
         {
-            await using var stream = File.OpenRead(appJsonPath);
-            using var _ = await JsonDocument.ParseAsync(stream, AppJsonOptions, ct);
+            using var _ = JsonDocument.Parse(text, AppJsonOptions);
+            return text;
         }
         catch (JsonException ex)
         {

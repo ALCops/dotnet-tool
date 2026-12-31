@@ -133,6 +133,52 @@ public sealed class AlProjectWorkspaceTests : IDisposable
         Assert.Equal([session.ProjectId], session.Workspace.CurrentSolution.ProjectIds);
     }
 
+    /// <summary>
+    /// app.json is read once: the compiler gets the text that was checked, and not what a save has made of
+    /// the file since. In a task of its own for the same reason as above.
+    /// </summary>
+    [Fact]
+    public async Task AnAppJsonRewrittenAfterTheCheck_DoesNotReachTheCompiler()
+    {
+        var project = CopyFixture("AppJsonOptionsProject");
+        var appJson = Path.Combine(project, "app.json");
+        TestAnalyzers.SetAppJson(project, "runtime", "\"13.0\"");
+        var checkedText = await ProjectLoader.ReadAppJsonAsync(appJson, _cts.Token);
+        await File.WriteAllTextAsync(appJson, "{ \"name\": ", _cts.Token);
+        using var workspace = new AlProjectWorkspace();
+        var diagnostics = new List<Diagnostic>();
+
+        var info = await Task.Run(() => workspace.CreateProject(project, checkedText, [], [], diagnostics))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.Equal("AppJsonOptions", info.AssemblyName);
+        Assert.Equal(new Version(13, 0), info.ParseOptions!.RuntimeVersion);
+        Assert.Empty(diagnostics);
+    }
+
+    /// <summary>
+    /// The two things the compiler's own file reader does besides parsing: it fills in the variables of a
+    /// Directory.App.Props.json in a folder above, and it validates the values.
+    /// </summary>
+    [Fact]
+    public void TheManifest_UsesDirectoryPropsAndIsValidated()
+    {
+        var project = CopyFixture("AppJsonOptionsProject");
+        File.WriteAllText(
+            Path.Combine(Path.GetDirectoryName(project)!, "Directory.App.Props.json"),
+            """{ "variables": { "AppName": "From Props" } }""");
+        TestAnalyzers.SetAppJson(project, "name", "\"$(AppName)\"");
+        TestAnalyzers.SetAppJson(project, "publisher", "\" ALCops\"");
+        using var workspace = new AlProjectWorkspace();
+        var diagnostics = new List<Diagnostic>();
+
+        var info = workspace.CreateProject(
+            project, File.ReadAllText(Path.Combine(project, "app.json")), [], [], diagnostics);
+
+        Assert.Equal("From Props", info.AssemblyName);
+        Assert.Contains("publisher", Assert.Single(diagnostics).GetMessage(), StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task AnAppJsonTheCompilerRefuses_FailsWithWhatItSays()
     {
