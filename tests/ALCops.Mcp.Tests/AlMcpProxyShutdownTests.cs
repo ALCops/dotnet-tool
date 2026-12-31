@@ -205,6 +205,75 @@ public sealed class AlMcpProxyShutdownTests : IDisposable
     }
 
     /// <summary>
+    /// A JSON-RPC error is an answer, so the session works. Ending it would cancel the other calls on it, a long
+    /// al_build for example.
+    /// </summary>
+    [NodeFact]
+    public async Task ForwardAsync_JsonRpcErrorNextToAPendingCall_ThePendingCallCompletes()
+    {
+        var (failed, pending, next) = await FailNextToAPendingCallAsync("json-rpc-error");
+
+        Assert.Equal("Error calling MS AL MCP tool 'al_compile': Request failed (remote): fake failure", TextOf(failed));
+        Assert.True(failed.IsError);
+        Assert.Equal("called on fake-1", TextOf(pending));
+        Assert.Equal("called on fake-1", TextOf(next));
+    }
+
+    /// <summary>As above, but the error is the answer to the retry after a 404: the fresh session works too.</summary>
+    [NodeFact]
+    public async Task ForwardAsync_RetryAfterA404GetsAJsonRpcError_KeepsTheFreshSession()
+    {
+        var proxy = CreateProxy(ShortGrace, "evict-then-error");
+        await proxy.StartAsync(_cts.Token);
+        OpenChild(proxy);
+
+        var failed = await proxy.ForwardAsync("al_compile", null, _cts.Token).WaitAsync(HangGuard);
+
+        Assert.True(failed.IsError);
+        Assert.Equal("Error calling MS AL MCP tool 'al_compile': Request failed (remote): fake failure", TextOf(failed));
+        Assert.Single(_logger.Lines, l => l.Contains(RetryingLine, StringComparison.Ordinal));
+        AssertCalledOnTheSecondSession(await proxy.ForwardAsync("al_getdiagnostics", null, _cts.Token).WaitAsync(HangGuard));
+    }
+
+    /// <summary>
+    /// Without a reply the connection may be lost, so this does end the session, although the SDK reports it with the
+    /// base class of the exception for a JSON-RPC error.
+    /// </summary>
+    [NodeFact]
+    public async Task ForwardAsync_NoReplyNextToAPendingCall_TheNextCallGetsAFreshSession()
+    {
+        var (failed, pending, next) = await FailNextToAPendingCallAsync("no-reply");
+
+        Assert.Contains("completed without a reply", TextOf(failed), StringComparison.Ordinal);
+        Assert.True(pending.IsError);
+        AssertCalledOnTheSecondSession(next);
+    }
+
+    /// <summary>
+    /// Makes al_compile fail while al_build is pending on the same session, then calls al_getdiagnostics, on which
+    /// the script answers al_build if that is still there.
+    /// </summary>
+    private async Task<(CallToolResult Failed, CallToolResult Pending, CallToolResult Next)> FailNextToAPendingCallAsync(string failure)
+    {
+        var proxy = CreateProxy(ShortGrace, "fail-one", failure);
+        await proxy.StartAsync(_cts.Token);
+        OpenChild(proxy);
+
+        var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _logger.OnLine = line =>
+        {
+            if (line.Contains("holding the call", StringComparison.Ordinal))
+                held.TrySetResult();
+        };
+
+        var pending = proxy.ForwardAsync("al_build", null, _cts.Token);
+        await held.Task.WaitAsync(HangGuard);
+        var failed = await proxy.ForwardAsync("al_compile", null, _cts.Token).WaitAsync(HangGuard);
+        var next = await proxy.ForwardAsync("al_getdiagnostics", null, _cts.Token).WaitAsync(HangGuard);
+        return (failed, await pending.WaitAsync(HangGuard), next);
+    }
+
+    /// <summary>
     /// A start that does not react to its cancellation. Here it is held in the launch, past its own check of
     /// the token. The stop has to wait for that launch, although the host has run out of patience: returning
     /// would let the server exit before anything kills the child.
@@ -347,11 +416,11 @@ public sealed class AlMcpProxyShutdownTests : IDisposable
         _output.WriteLine($"shut down in {Stopwatch.GetElapsedTime(start).TotalSeconds:F1}s");
     }
 
-    private static void AssertCalledOnTheSecondSession(CallToolResult result)
-    {
-        var text = Assert.IsType<TextContentBlock>(Assert.Single(result.Content)).Text;
-        Assert.Equal("called on fake-2", text);
-    }
+    private static void AssertCalledOnTheSecondSession(CallToolResult result) =>
+        Assert.Equal("called on fake-2", TextOf(result));
+
+    private static string TextOf(CallToolResult result) =>
+        Assert.IsType<TextContentBlock>(Assert.Single(result.Content)).Text;
 
     private void AssertWarnedAboutTheChild(Process child) =>
         Assert.Single(_logger.Lines, l => l.Contains($"almcp process (PID {child.Id}) was killed, but", StringComparison.Ordinal));

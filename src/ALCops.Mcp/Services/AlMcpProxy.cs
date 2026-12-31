@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
+using ModelContextProtocol;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
@@ -258,7 +259,8 @@ public sealed class AlMcpProxy : IAsyncDisposable
             catch (Exception retryEx)
             {
                 var error = LogAndError(toolName, retryEx);
-                await InvalidateClientAsync(client, cancellationToken);
+                if (IsSessionDead(retryEx))
+                    await InvalidateClientAsync(client, cancellationToken);
                 return error;
             }
         }
@@ -268,10 +270,12 @@ public sealed class AlMcpProxy : IAsyncDisposable
         }
         catch (Exception ex)
         {
-            // Could have reached the server — never retry. Drop the client so the next call reconnects.
-            // Logged first, because a cancellation while the old session ends would hide the failure.
+            // Could have reached the server — never retry. If the session is unusable, drop the client so the
+            // next call reconnects. Logged first, because a cancellation while the old session ends would hide
+            // the failure.
             var error = LogAndError(toolName, ex);
-            await InvalidateClientAsync(client, cancellationToken);
+            if (IsSessionDead(ex))
+                await InvalidateClientAsync(client, cancellationToken);
             return error;
         }
     }
@@ -326,6 +330,13 @@ public sealed class AlMcpProxy : IAsyncDisposable
 
         return false;
     }
+
+    /// <summary>
+    /// Dropping the client cancels every other call in flight on it, so not after a JSON-RPC error: that is an
+    /// answer, and the session works. Only the derived type means that; the SDK throws a plain
+    /// <see cref="McpException"/> when a response ends without a reply. Anything else is taken for a broken session.
+    /// </summary>
+    private static bool IsSessionDead(Exception ex) => ex is not McpProtocolException;
 
     private async Task<McpClient> GetOrCreateClientAsync(CancellationToken cancellationToken)
     {

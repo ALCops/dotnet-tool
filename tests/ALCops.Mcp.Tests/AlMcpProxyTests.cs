@@ -84,6 +84,23 @@ public sealed class AlMcpProxyTests(AlMcpFixture fixture) : IDisposable
     }
 
     [AlMcpFact]
+    public async Task ForwardAsync_JsonRpcError_KeepsSession()
+    {
+        var sessionId = fixture.Proxy.CurrentSessionId;
+        Assert.NotNull(sessionId);
+
+        // Unlike a tool-level failure, this reaches the proxy as an exception, which is where the prefix comes from.
+        var failed = await fixture.Proxy.ForwardAsync("al_doesnotexist", null, Cts.Token);
+
+        Assert.True(failed.IsError);
+        Assert.StartsWith(
+            "Error calling MS AL MCP tool 'al_doesnotexist':",
+            Assert.IsType<TextContentBlock>(Assert.Single(failed.Content)).Text,
+            StringComparison.Ordinal);
+        Assert.Equal(sessionId, fixture.Proxy.CurrentSessionId);
+    }
+
+    [AlMcpFact]
     public async Task ForwardAsync_SessionEvicted_ReconnectsAndRetries()
     {
         var sessionId = await EvictSessionAsync();
