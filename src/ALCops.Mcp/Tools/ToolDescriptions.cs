@@ -15,7 +15,7 @@ internal static class ToolDescriptions
     public const string ApplyFixAllTitle = "Apply fix to all occurrences";
 
     public const string AnalyzePreferOverAlCompile =
-        "Prefer this over al_compile or al_getdiagnostics whenever you want cop diagnostics: " +
+        "Choose this over al_compile or al_getdiagnostics whenever you want cop diagnostics: " +
         "al_compile hides warnings unless you remember onlyErrors=false, and al_getdiagnostics never runs analyzers.";
 
     public const string VerifyAfterWrite = "Verify with analyze or al_compile (options.onlyErrors: false).";
