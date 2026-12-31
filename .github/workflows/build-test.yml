@@ -100,7 +100,7 @@ jobs:
         os: [ubuntu-latest, windows-latest]
 
     steps: &floor-steps
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Setup .NET SDK
         uses: actions/setup-dotnet@v4
@@ -143,7 +143,7 @@ jobs:
       BcDevToolsVersion: ${{ needs.setup.outputs.lowest-version }}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Setup .NET SDK
         uses: actions/setup-dotnet@v4
@@ -263,7 +263,7 @@ jobs:
     steps:
       # The reporter needs the repository checkout to resolve the commit it reports on, and the
       # checkout cleans the workspace, so it comes before the results are downloaded.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: inputs.publish-report
 
       - name: Download all test results
