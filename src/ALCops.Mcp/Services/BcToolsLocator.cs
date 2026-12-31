@@ -115,6 +115,9 @@ public sealed class BcToolsLocator
 
     internal static string ResolveToolsDirectory(string? explicitPath, string? envPath, string? toolStoreRoot)
     {
+        explicitPath = ToAbsolute(explicitPath);
+        envPath = ToAbsolute(envPath);
+
         if (explicitPath is not null)
         {
             var resolved = Probe(explicitPath);
@@ -145,6 +148,14 @@ public sealed class BcToolsLocator
             "  --devtools-path <dir>   (directory containing " + MarkerDll + ")\n" +
             "  BCDEVELOPMENTTOOLSPATH=<dir>");
     }
+
+    /// <summary>
+    /// A user may give a relative path, but everything built on the tools directory needs an absolute
+    /// one: <see cref="AssemblyLoadContext.LoadFromAssemblyPath"/> throws for a relative path. A blank
+    /// value is returned as is, because <see cref="Path.GetFullPath(string)"/> throws for it.
+    /// </summary>
+    private static string? ToAbsolute(string? path)
+        => string.IsNullOrWhiteSpace(path) ? path : Path.GetFullPath(path);
 
     private static string DescribePath(string? value)
     {
