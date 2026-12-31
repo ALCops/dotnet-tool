@@ -5,7 +5,11 @@ name: Build and Test
 # the three DevTools DLLs hot-swapped (the compatibility matrix). The matrix runs on the
 # operating systems in matrix-os, each with the test binary its own floor leg built: Ubuntu
 # only by default (pull requests), all three in the weekly run. The formatting is verified in
-# a job of its own. Every job is required: the last one, "Required legs", is the verdict.
+# a job of its own. The last job, "Required legs", is the verdict. Every job counts for it, but
+# in the matrix only the stable DevTools versions do: the version list comes from NuGet at run
+# time, so a prerelease that breaks a test would turn every pull request red on the day it
+# appears (issue #82). A failing prerelease leg is red in the job list and named in the report;
+# one that produced no result file at all is still red for everybody.
 
 on:
   workflow_call:
@@ -16,7 +20,7 @@ on:
         type: boolean
         default: true
       publish-report:
-        description: "Publish the unified test report to this run's summary and fail the run on test failures (keep false for pull requests; they report through the Test Report workflow)"
+        description: "Publish the unified test report to this run's summary (keep false for pull requests; they report through the Test Report workflow)"
         required: false
         type: boolean
         default: false
@@ -27,13 +31,13 @@ on:
         default: '["ubuntu-latest"]'
     outputs:
       matrix:
-        description: "The version matrix JSON, without the macOS legs"
+        description: "The version matrix JSON, without the macOS legs: include entries of version, os and prerelease"
         value: ${{ jobs.setup.outputs.matrix }}
       lowest-version:
         description: "The lowest stable BC DevTools version (the compile floor)"
         value: ${{ jobs.setup.outputs.lowest-version }}
       required-result:
-        description: "success when every job passed (floor and version matrix on every system asked for, formatting, a result file from every leg), failure when not, empty when nothing was built. A job without a runner turns the workflow's result into 'abandoned', and an abandoned workflow does not pass outputs on, which is why ci-result in pull-request.yml reads the conclusion of the job 'Required legs' instead"
+        description: "success when every required job passed (floor and stable DevTools versions on every system asked for, formatting, a result file from every leg, prereleases included), failure when not, empty when nothing was built. A test that fails on a DevTools prerelease does not count: its leg is continue-on-error, so the leg is red in the job list while the result of its matrix job stays success. A job without a runner turns the workflow's result into 'abandoned', and an abandoned workflow does not pass outputs on, which is why ci-result in pull-request.yml reads the conclusion of the job 'Required legs' instead"
         value: ${{ jobs.verdict.outputs.result }}
   workflow_dispatch:
 
@@ -62,7 +66,17 @@ jobs:
           MATRIX_OS: ${{ inputs.matrix-os || '["ubuntu-latest"]' }}
         run: |
           PACKAGE="microsoft.dynamics.businesscentral.development.tools"
-          VERSIONS_JSON=$(curl -sf "https://api.nuget.org/v3-flatcontainer/${PACKAGE}/index.json")
+          URL="https://api.nuget.org/v3-flatcontainer/${PACKAGE}/index.json"
+          # Every job waits for this list, so a transient failure is retried, with the options of
+          # the package download in the matrix steps below (explained there).
+          CURL_EXIT=0
+          VERSIONS_JSON=$(curl --fail --silent --show-error --location \
+            --retry 5 --retry-all-errors --retry-delay 2 --retry-max-time 120 \
+            --connect-timeout 30 --speed-limit 10240 --speed-time 30 "$URL") || CURL_EXIT=$?
+          if [ "$CURL_EXIT" -ne 0 ]; then
+            echo "::error::The BC DevTools version list could not be read from $URL (curl exit $CURL_EXIT)"
+            exit 1
+          fi
 
           MATRIX=$(echo "$VERSIONS_JSON" | python3 -c "
           import json, os, sys
@@ -97,8 +111,14 @@ jobs:
           systems = json.loads(os.environ['MATRIX_OS'])
           macos = [o for o in systems if o.startswith('macos')]
           others = [o for o in systems if o not in macos]
-          print('matrix=' + json.dumps({'version': versions, 'os': others}))
-          print('matrix-macos=' + (json.dumps({'version': versions, 'os': macos}) if macos else ''))
+
+          # One entry per leg. prerelease makes the leg informational (continue-on-error).
+          def legs(systems):
+              return json.dumps({'include': [
+                  {'version': v, 'os': o, 'prerelease': '-' in v} for v in versions for o in systems]})
+
+          print('matrix=' + legs(others))
+          print('matrix-macos=' + (legs(macos) if macos else ''))
           print(f'lowest-version={lowest}')
           print(f'Versions: {len(stable)} stable, {len(upcoming_betas)} upcoming prerelease; floor {lowest}', file=sys.stderr)
           ")
@@ -191,8 +211,12 @@ jobs:
   test:
     runs-on: ${{ matrix.os }}
     # The operating system is in the name when it is not Ubuntu, the one a pull request runs.
-    name: "Test (v${{ matrix.version }}${{ matrix.os != 'ubuntu-latest' && format(', {0}', matrix.os) || '' }})"
+    name: "Test (v${{ matrix.version }}${{ matrix.os != 'ubuntu-latest' && format(', {0}', matrix.os) || '' }}${{ matrix.prerelease && ', informational' || '' }})"
     needs: [setup, build]
+    # Stable versions are required, prereleases informational. A failed leg with
+    # continue-on-error is red in the job list, but the result of this job, which the verdict
+    # reads, is success when no other leg failed.
+    continue-on-error: ${{ matrix.prerelease }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.setup.outputs.matrix) }}
@@ -297,11 +321,14 @@ jobs:
   # wait for a macOS runner. Required when asked for: the verdict accepts "skipped" only when
   # matrix-os has no macOS, not after a floor leg that failed or never got a runner.
   # No name on purpose: a skipped job shows "${{ matrix.version }}" unevaluated in the checks of
-  # every pull request, while the default name is "test-macos", with version and system per leg.
+  # every pull request, while the default name is "test-macos", with version, system and
+  # prerelease (true or false) per leg.
   test-macos:
     if: needs.setup.outputs.matrix-macos != ''
     runs-on: ${{ matrix.os }}
     needs: [setup, build-macos]
+    # As in the job "test": prereleases are informational.
+    continue-on-error: ${{ matrix.prerelease }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.setup.outputs.matrix-macos) }}
@@ -317,6 +344,8 @@ jobs:
     # No permissions block here: a called workflow cannot ask for more than its caller grants.
     # scheduled-test.yml grants checks: write for the report step; pull requests report through
     # test-report.yml instead.
+    outputs:
+      prerelease: ${{ steps.legs.outputs.prerelease }}
 
     steps:
       # The reporter needs the repository checkout to resolve the commit it reports on, and the
@@ -342,9 +371,11 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      # A leg that produced no result file tested nothing, whatever its conclusion says. After
-      # the upload, so the results that do exist are reported.
+      # A leg that produced no result file tested nothing, whatever its conclusion says. That
+      # includes the prerelease legs: they may fail a test, but not disappear. After the upload,
+      # so the results that do exist are reported.
       - name: Check that every leg has a result file
+        id: legs
         shell: bash
         env:
           MATRIX: ${{ needs.setup.outputs.matrix }}
@@ -353,15 +384,37 @@ jobs:
         run: |
           python3 - <<'EOF'
           import json, os, pathlib, sys
+          import xml.etree.ElementTree as ET
 
           # The legs of the jobs build and build-macos; the names are the LogFileName values above.
           expected = [f'results-floor-{o}.trx' for o in ('ubuntu-latest', 'windows-latest', 'macos-latest')]
+          prereleases = {}
           for text in (os.environ['MATRIX'], os.environ['MATRIX_MACOS']):
-              if text:
-                  matrix = json.loads(text)
-                  expected += [f'results-{v}-{o}.trx' for v in matrix['version'] for o in matrix['os']]
+              for leg in json.loads(text)['include'] if text else []:
+                  name = f"results-{leg['version']}-{leg['os']}.trx"
+                  expected.append(name)
+                  if leg['prerelease']:
+                      prereleases[name] = f"v{leg['version']} on {leg['os']}"
 
-          present = {p.name for p in pathlib.Path('test-results').rglob('*.trx')}
+          present = {p.name: p for p in pathlib.Path('test-results').rglob('*.trx')}
+
+          # The prerelease legs do not fail their job, so what failed there is said here, and
+          # once more by the verdict.
+          def passed(path):
+              try:
+                  summary = ET.parse(path).getroot().find('{*}ResultSummary')
+              except ET.ParseError:
+                  return False  # cut off by a crash
+              return summary is not None and summary.get('outcome') == 'Completed'
+
+          failed = [leg for name, leg in prereleases.items() if name in present and not passed(present[name])]
+          text = f'{len(prereleases)} legs, {len(failed)} with failing tests' + (f' ({", ".join(failed)})' if failed else '')
+          print(f'DevTools prereleases (informational): {text}')
+          if failed:
+              print(f'::warning::DevTools prereleases (informational): {text}')
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write(f'prerelease={text}\n')
+
           missing = [name for name in expected if name not in present]
           print(f'result files: expected {len(expected)}, found {len(expected) - len(missing)}')
           if missing:
@@ -378,12 +431,15 @@ jobs:
           reporter: dotnet-trx
           list-suites: failed
           list-tests: failed
-          fail-on-error: true
+          # The report does not judge: a failing test already fails its own leg, and on a
+          # prerelease it is informational, which the reporter cannot tell apart.
+          fail-on-error: false
           fail-on-empty: true
 
-  # What a caller gates on: the floor and the version matrix on every system asked for, the
-  # formatting and the collected results. Anything but success is red, so also a leg that was
-  # cancelled because GitHub had no runner for it within 15 minutes.
+  # What a caller gates on: the floor and the stable DevTools versions on every system asked
+  # for, the formatting and the collected results. Anything but success is red, so also a leg
+  # that was cancelled because GitHub had no runner for it within 15 minutes. The prereleases
+  # are printed, not judged; only a missing result file of theirs is red, through the report.
   verdict:
     runs-on: ubuntu-latest
     # ci-result in pull-request.yml finds this job by its name (REQUIRED_JOB there).
@@ -404,6 +460,7 @@ jobs:
           MATRIX: ${{ needs.test.result }}
           MATRIX_MACOS: ${{ needs.test-macos.result }}
           MATRIX_MACOS_ASKED: ${{ contains(inputs.matrix-os, 'macos') }}
+          PRERELEASE: ${{ needs.report.outputs.prerelease }}
         run: |
           result=success
           require() {
@@ -419,12 +476,13 @@ jobs:
           }
           require "floor on Ubuntu and Windows" "$BUILD"
           require "floor on macOS" "$MACOS"
-          require "version matrix" "$MATRIX"
+          require "stable DevTools versions" "$MATRIX"
           if [ "$MATRIX_MACOS_ASKED" = "true" ]; then
-            require "version matrix on macOS" "$MATRIX_MACOS"
+            require "stable DevTools versions on macOS" "$MATRIX_MACOS"
           else
-            echo "version matrix on macOS: not asked for"
+            echo "stable DevTools versions on macOS: not asked for"
           fi
+          echo "DevTools prereleases (informational): ${PRERELEASE:-unknown, no results collected}"
           require "formatting" "$FORMAT"
           require "collected results" "$REPORT"
           echo "result=$result" | tee -a "$GITHUB_OUTPUT"

@@ -2,6 +2,8 @@ name: Scheduled Compatibility Test
 
 # Weekly: the floor and the full BC DevTools version matrix on all three operating systems,
 # with the report published to the run summary. Pull requests run the matrix on Ubuntu only.
+# As there, the stable DevTools versions are required and the prereleases informational: a test
+# that fails on a prerelease is in the report and a warning on the run, which stays green.
 on:
   schedule:
     - cron: "0 6 * * 1" # Every Monday at 06:00 UTC
