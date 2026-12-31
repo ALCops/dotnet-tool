@@ -112,7 +112,7 @@ public sealed class ApplyFixThenCompileTests(ApplyFixAlMcpFixture fixture, ITest
 
 /// <summary>
 /// Decides whether an <c>al_compile</c> result shows ApplyFixProject with its LC0020 fixed and
-/// nothing else changed.
+/// <c>MyPage.al</c> still in the workspace, once.
 /// </summary>
 internal static class FixedCompile
 {
