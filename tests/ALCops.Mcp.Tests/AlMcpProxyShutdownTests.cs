@@ -19,6 +19,9 @@ public sealed class AlMcpProxyShutdownTests : IDisposable
     // The proxy logs this just before it launches the child.
     private const string LaunchingLine = "Starting almcp on port";
 
+    // And this, with the PID and a closing parenthesis behind it, just before it kills the child.
+    private const string StoppingLine = "Stopping almcp process (PID ";
+
     private static readonly TimeSpan ShortGrace = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan EndlessGrace = TimeSpan.FromHours(1);
 
@@ -103,27 +106,50 @@ public sealed class AlMcpProxyShutdownTests : IDisposable
     }
 
     /// <summary>
-    /// A start that does not react to its cancellation. Here it is held just before the launch, past its own
-    /// check of the token, so it launches a child after the stop has looked for one.
+    /// A start that does not react to its cancellation. Here it is held in the launch, past its own check of
+    /// the token. The stop has to wait for that launch, although the host has run out of patience: returning
+    /// would let the server exit before anything kills the child.
     /// </summary>
     [NodeFact]
     public async Task StopAsync_StartDoesNotEnd_WarnsAndTheLateChildIsKilled()
     {
         var proxy = CreateProxy(EndlessGrace, "plain");
 
-        await StopWhileStartIsHeldAsync(proxy, hold => _logger.OnLine = line =>
+        await StopWhileStartIsHeldAsync(proxy, stopWaitsForStart: true, hold => _logger.OnLine = line =>
         {
             if (line.StartsWith(LaunchingLine, StringComparison.Ordinal))
                 hold();
+            else if (line.StartsWith(StoppingLine, StringComparison.Ordinal))
+                _child = Process.GetProcessById(int.Parse(line[StoppingLine.Length..^1], CultureInfo.InvariantCulture));
         });
 
-        // The stop had already let go of what it knew, so this is the child that came after it.
-        var child = ChildProcessOf(proxy);
-        Assert.NotNull(child);
-        Assert.True(child.WaitForExit(HangGuard), "the start left a child running after the stop");
+        Assert.NotNull(_child);
+        Assert.True(_child.WaitForExit(HangGuard), "the stop left the child running");
     }
 
-    /// <summary>As above, but held before the check of the token: then nothing is launched at all.</summary>
+    /// <summary>
+    /// As above, but held after the launch: the stop does not wait, and what it lets go of must not make the
+    /// start fail when that goes on.
+    /// </summary>
+    [NodeFact]
+    public async Task StopAsync_StartHeldAfterTheLaunch_KillsTheChildAndTheStartEndsAsCancelled()
+    {
+        var proxy = CreateProxy(EndlessGrace, "plain");
+
+        await StopWhileStartIsHeldAsync(proxy, stopWaitsForStart: false, hold => _logger.OnLine = line =>
+        {
+            if (line.StartsWith("almcp server ready", StringComparison.Ordinal))
+            {
+                OpenChild(proxy);
+                hold();
+            }
+        });
+
+        Assert.NotNull(_child);
+        Assert.True(_child.WaitForExit(HangGuard), "the stop left the child running");
+    }
+
+    /// <summary>Held before the check of the token: then nothing is launched at all.</summary>
     [NodeFact]
     public async Task StopAsync_StartHeldBeforeTheTokenCheck_LaunchesNothing()
     {
@@ -133,7 +159,7 @@ public sealed class AlMcpProxyShutdownTests : IDisposable
         // The resolver logs this while the start collects the arguments for almcp, if there is a project.
         File.WriteAllText(
             Path.Combine(_directory, "app.json"), """{"id":"","name":"Test","publisher":"T","version":"1.0.0.0"}""");
-        await StopWhileStartIsHeldAsync(proxy, hold => resolverLogger.OnLine = line =>
+        await StopWhileStartIsHeldAsync(proxy, stopWaitsForStart: false, hold => resolverLogger.OnLine = line =>
         {
             if (line.StartsWith("Package cache:", StringComparison.Ordinal))
                 hold();
@@ -144,10 +170,11 @@ public sealed class AlMcpProxyShutdownTests : IDisposable
     }
 
     /// <summary>
-    /// Stops the proxy while its start is held, and lets the start go on only after the stop has returned.
+    /// Stops the proxy while its start is held, with a host that has no patience left. The start goes on after
+    /// the stop has returned or, with <paramref name="stopWaitsForStart"/>, once it is clear that it does not.
     /// <paramref name="arm"/> gets the action that holds the start, to be called on the thread of the start.
     /// </summary>
-    private async Task StopWhileStartIsHeldAsync(AlMcpProxy proxy, Action<Action> arm)
+    private async Task StopWhileStartIsHeldAsync(AlMcpProxy proxy, bool stopWaitsForStart, Action<Action> arm)
     {
         using var held = new ManualResetEventSlim();
         using var release = new ManualResetEventSlim();
@@ -164,9 +191,15 @@ public sealed class AlMcpProxyShutdownTests : IDisposable
             await startup.StartAsync(_cts.Token);
             await Task.Run(() => held.Wait(_cts.Token));
 
-            using var shutdown = new CancellationTokenSource(ShortGrace);
-            await MeasureAsync(() => startup.StopAsync(shutdown.Token));
+            var stop = MeasureAsync(() => startup.StopAsync(new CancellationToken(canceled: true)));
+            if (stopWaitsForStart)
+            {
+                await Task.WhenAny(stop, Task.Delay(ShortGrace));
+                Assert.False(stop.IsCompleted, "the stop did not wait for the launch");
+                release.Set();
+            }
 
+            await stop;
             Assert.Null(ChildProcessOf(proxy));
         }
         finally
@@ -177,7 +210,8 @@ public sealed class AlMcpProxyShutdownTests : IDisposable
 
         Assert.False(await proxy.Ready.WaitAsync(_cts.Token));
 
-        // One line: the start ended because of its cancellation, not because it failed.
+        // The start ended because of its cancellation, not because it failed.
+        Assert.DoesNotContain(startupLogger.Lines, l => l.Contains("Failed to start almcp proxy", StringComparison.Ordinal));
         Assert.Contains("start did not end in time", Assert.Single(startupLogger.Lines), StringComparison.Ordinal);
     }
 

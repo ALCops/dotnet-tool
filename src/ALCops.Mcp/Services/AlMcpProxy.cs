@@ -16,6 +16,11 @@ public sealed class AlMcpProxy : IAsyncDisposable
     private readonly ILogger<AlMcpProxy> _logger;
     private readonly string[] _passthroughArgs;
 
+    // A stop that gave up waiting for the start runs next to it. Under this lock it either finds the child
+    // that the start launched, or keeps the start from launching one. Whoever takes the child out of the
+    // field, under this lock as well, is the one that disposes it.
+    private readonly Lock _childLock = new();
+    private bool _stopping;
     private Process? _childProcess;
     private int _port;
     private IList<McpClientTool>? _cachedTools;
@@ -24,6 +29,9 @@ public sealed class AlMcpProxy : IAsyncDisposable
     // (initialize, initialized, tools/call, DELETE) where one suffices. The price of keeping it is
     // that we now have to survive the server evicting an idle session — see ForwardAsync.
     private McpClient? _client;
+
+    // Never disposed: a start or a call that outlives the stop still uses it, and without its wait handle
+    // there is nothing to release.
     private readonly SemaphoreSlim _clientGate = new(1, 1);
 
     // Startup runs on a background task (see AlMcpProxyStartup), so every consumer needs a way to
@@ -32,7 +40,7 @@ public sealed class AlMcpProxy : IAsyncDisposable
     private int _toolListChangedArmed;
 
     public bool IsAvailable { get; }
-    public bool IsStarted => _childProcess is not null && !_childProcess.HasExited;
+    public bool IsStarted => _childProcess is { HasExited: false };
 
     /// <summary>Completes true once almcp is up and its tools are cached; false if it never will be.</summary>
     public Task<bool> Ready => _ready.Task;
@@ -97,35 +105,30 @@ public sealed class AlMcpProxy : IAsyncDisposable
 
         for (var attempt = 1; ; attempt++)
         {
-            // Only spares a launch that is pointless by now. The stop can also come after this line, which
-            // is what the kill below is for.
-            cancellationToken.ThrowIfCancellationRequested();
+            Process child;
+            lock (_childLock)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                ObjectDisposedException.ThrowIf(_stopping, this);
 
-            _port = FindFreePort();
-            var child = LaunchChild(["--port", _port.ToString(), .. resolverArgs]);
+                _port = FindFreePort();
+                child = LaunchChild(["--port", _port.ToString(), .. resolverArgs]);
+            }
 
             try
             {
-                await WaitForServerReady(cancellationToken);
+                await WaitForServerReady(child, cancellationToken);
                 break;
             }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                // A stop that no longer waited for this start may have looked for a child before there was
-                // one. It cancels the token before it looks, and the poll reads the token after the launch,
-                // so either the stop sees the child or this start sees the cancellation.
-                KillCancelledChild(child);
-                throw;
-            }
-            catch (InvalidOperationException ex) when (attempt < MaxStartAttempts && _childProcess is { HasExited: true })
+            catch (InvalidOperationException ex) when (
+                attempt < MaxStartAttempts && !cancellationToken.IsCancellationRequested && child.HasExited)
             {
                 // Only an early *exit* is retried — almcp dies on "address already in use". A child
                 // that is alive but serves the wrong thing is a different problem and fails outright.
                 _logger.LogWarning(
                     "almcp exited during startup on port {Port} (attempt {Attempt}/{Max}): {Message} Retrying on a new port.",
                     _port, attempt, MaxStartAttempts, ex.Message);
-                _childProcess?.Dispose();
-                _childProcess = null;
+                TakeChild()?.Dispose();
             }
         }
 
@@ -136,15 +139,13 @@ public sealed class AlMcpProxy : IAsyncDisposable
         _logger.LogInformation("Discovered {Count} tools from almcp", _cachedTools.Count);
     }
 
-    private static void KillCancelledChild(Process child)
+    private Process? TakeChild()
     {
-        try
+        lock (_childLock)
         {
-            child.Kill(entireProcessTree: true);
-        }
-        catch (InvalidOperationException)
-        {
-            // The stop did see the child: it has killed it and let go of it.
+            var child = _childProcess;
+            _childProcess = null;
+            return child;
         }
     }
 
@@ -391,7 +392,7 @@ public sealed class AlMcpProxy : IAsyncDisposable
         return port;
     }
 
-    private async Task WaitForServerReady(CancellationToken cancellationToken)
+    private async Task WaitForServerReady(Process child, CancellationToken cancellationToken)
     {
         using var http = new HttpClient();
         var timeout = TimeSpan.FromSeconds(30);
@@ -401,8 +402,8 @@ public sealed class AlMcpProxy : IAsyncDisposable
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            if (_childProcess is null || _childProcess.HasExited)
-                throw new InvalidOperationException($"almcp process exited unexpectedly with code {_childProcess?.ExitCode}.");
+            if (child.HasExited)
+                throw new InvalidOperationException($"almcp process exited unexpectedly with code {child.ExitCode}.");
 
             try
             {
@@ -456,7 +457,8 @@ public sealed class AlMcpProxy : IAsyncDisposable
     /// <summary>
     /// Ends the session and kills the child. A child that is hard to stop must not hold up the host, so
     /// each of the two waits ends after <see cref="ShutdownGracePeriod"/>, or at once when
-    /// <paramref name="cancellationToken"/> is cancelled; that is logged and not thrown.
+    /// <paramref name="cancellationToken"/> is cancelled; that is logged and not thrown. A launch that is
+    /// going on is always waited for, because nothing else would kill that child.
     /// </summary>
     internal async Task StopAsync(CancellationToken cancellationToken)
     {
@@ -475,9 +477,10 @@ public sealed class AlMcpProxy : IAsyncDisposable
                 _logger.LogWarning("almcp did not end its MCP session in time; stopping it anyway.");
         }
 
-        // Read once: a start that nobody waits for any more can still set it, and a child that is disposed
-        // here without a kill is out of reach for that start as well.
-        var child = _childProcess;
+        lock (_childLock)
+            _stopping = true;
+
+        var child = TakeChild();
         if (child is not null && !child.HasExited)
         {
             var pid = child.Id;
@@ -505,8 +508,5 @@ public sealed class AlMcpProxy : IAsyncDisposable
         }
 
         child?.Dispose();
-        _childProcess = null;
-
-        _clientGate.Dispose();
     }
 }

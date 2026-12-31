@@ -39,9 +39,10 @@ internal sealed class AlMcpProxyStartup : IHostedService
         {
             await _proxy.StartAsync(cancellationToken);
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        catch (Exception) when (cancellationToken.IsCancellationRequested)
         {
-            // Shutdown raced the boot; StopAsync is already tearing the child down.
+            // Shutdown raced the boot; StopAsync is already tearing the child down. That need not surface as
+            // a cancellation: a start that finds its child killed or let go of fails on that instead.
         }
         catch (Exception ex)
         {
