@@ -1,3 +1,5 @@
+using Xunit;
+
 namespace ALCops.Mcp.Tests;
 
 public class Throwaway55Tests
