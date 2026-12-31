@@ -16,8 +16,10 @@
         <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
         <!-- NuGet audit stays a warning. NU1901 to NU1904: a newly published advisory for a pinned package must not
              turn an unrelated pull request red. NU1900 and NU1905: the availability of the vulnerability data (an
-             offline restore, an outage, an audit source without that data) must not fail a build. -->
-        <WarningsNotAsErrors>$(WarningsNotAsErrors);NU1900;NU1901;NU1902;NU1903;NU1904;NU1905</WarningsNotAsErrors>
+             offline restore, an outage, an audit source without that data) must not fail a build.
+             NU1507 (several package sources without source mapping, reported with central package management): the
+             number of feeds in a contributor's own NuGet configuration must not fail a build. -->
+        <WarningsNotAsErrors>$(WarningsNotAsErrors);NU1507;NU1900;NU1901;NU1902;NU1903;NU1904;NU1905</WarningsNotAsErrors>
     </PropertyGroup>
 
     <!-- Static analysis: every analyzer warning is an error. Exceptions (suppressions) live in .editorconfig, never here. -->
