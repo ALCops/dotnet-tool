@@ -352,7 +352,7 @@ jobs:
 
       - name: Publish test report
         if: ${{ !cancelled() && inputs.publish-report }}
-        uses: dorny/test-reporter@v2
+        uses: dorny/test-reporter@v3
         with:
           name: Test results
           path: "test-results/**/*.trx"

@@ -46,7 +46,7 @@ jobs:
 
       - name: Publish unified test report
         if: steps.results.outputs.count != '0' || github.event.workflow_run.conclusion == 'failure'
-        uses: dorny/test-reporter@v2
+        uses: dorny/test-reporter@v3
         with:
           artifact: test-results
           name: Test results
