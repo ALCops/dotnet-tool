@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Collections.Immutable;
 using Microsoft.Dynamics.Nav.CodeAnalysis;
 using Microsoft.Dynamics.Nav.CodeAnalysis.CommandLine;
 using Microsoft.Dynamics.Nav.CodeAnalysis.Diagnostics;
@@ -17,8 +19,11 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
     /// <summary>See <see cref="GetCompilationAsync"/>. Never disposed: it holds no wait handle, and a call may still be in it.</summary>
     private readonly SemaphoreSlim _symbolGate = new(1, 1);
 
-    /// <summary>The projects whose load failures are in the log. Only used inside <see cref="_symbolGate"/>.</summary>
-    private readonly HashSet<ProjectId> _loadFailuresLogged = [];
+    /// <summary>
+    /// Per project what the compiler reported when it loaded the references, and which of that is about a dependency.
+    /// Written inside <see cref="_symbolGate"/>.
+    /// </summary>
+    private readonly ConcurrentDictionary<ProjectId, (ImmutableArray<Diagnostic> Reported, IReadOnlyList<string> Failures)> _loadFailures = new();
 
     public AlProjectWorkspace()
         : base(HostServices.DefaultHost, "ALCops.Mcp")
@@ -107,7 +112,7 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
 
             // Any lookup across modules loads the references; the name does not have to exist.
             _ = compilation.GetApplicationObjectTypeSymbolsByNameAcrossModulesAndNamespaces(SymbolKind.Table, "");
-            LogLoadFailuresOnce(project, compilation, ct);
+            RecordLoadFailures(project, compilation, ct);
             return compilation;
         }
         finally
@@ -116,13 +121,25 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
         }
     }
 
-    private void LogLoadFailuresOnce(Project project, Compilation compilation, CancellationToken ct)
+    /// <summary>
+    /// The dependencies of the project that could not be loaded (<see cref="DependencyLoadFailures"/>), as they were
+    /// when its references loaded. Empty before the first <see cref="GetCompilationAsync"/>.
+    /// </summary>
+    public IReadOnlyList<string> GetLoadFailures(ProjectId projectId) =>
+        _loadFailures.TryGetValue(projectId, out var recorded) ? recorded.Failures : [];
+
+    /// <summary>
+    /// Decides and logs once per load what failed. A later compilation has the errors of the load it reuses, and the
+    /// files can have changed since; other errors mean that the references were loaded again.
+    /// </summary>
+    private void RecordLoadFailures(Project project, Compilation compilation, CancellationToken ct)
     {
-        if (_loadFailuresLogged.Contains(project.Id))
+        var reported = DependencyLoadFailures.Reported(compilation, ct);
+        if (_loadFailures.TryGetValue(project.Id, out var recorded) && recorded.Reported.SequenceEqual(reported))
             return;
 
-        var failures = DependencyLoadFailures.Of(compilation, ct);
-        _loadFailuresLogged.Add(project.Id);
+        var failures = DependencyLoadFailures.Describe(reported);
+        _loadFailures[project.Id] = (reported, failures);
 
         if (failures.Count > 0)
         {
