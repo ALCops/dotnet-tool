@@ -428,8 +428,17 @@ public sealed class DependencyLoadFailureTests : IDisposable
             });
         }
 
-        // The control, which fails for root on Linux and macOS.
-        Assert.Throws<UnauthorizedAccessException>(() => Directory.GetFiles(folder));
+        // The control, which fails for root on Linux and macOS. The caller has nothing to dispose then.
+        try
+        {
+            Assert.Throws<UnauthorizedAccessException>(() => Directory.GetFiles(folder));
+        }
+        catch
+        {
+            undo.Dispose();
+            throw;
+        }
+
         return undo;
     }
 
