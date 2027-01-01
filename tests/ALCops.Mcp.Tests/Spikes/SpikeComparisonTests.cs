@@ -1,3 +1,6 @@
+using ALCops.Mcp.Services;
+using Microsoft.Dynamics.Nav.CodeAnalysis.Diagnostics;
+using Microsoft.Dynamics.Nav.CodeAnalysis.Text;
 using Xunit;
 using Xunit.Sdk;
 
@@ -73,6 +76,36 @@ public sealed class SpikeComparisonTests
         Assert.Contains("Only al compile reports: [A.al(1,2): error AL0432]", failure.Message, StringComparison.Ordinal);
         Assert.Contains("Only the tool reports:   [A.al(1,2): warning AL0432]", failure.Message, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void From_LeavesOutHiddenDiagnostics_WithoutARuleset()
+    {
+        Assert.Equal([new("", 0, 0, "warning", "XX0002")], ReportedDiagnostic.From(Project, HiddenAndWarning()));
+    }
+
+    [Fact]
+    public void From_AppliesTheRulesetBeforeItLeavesOutHiddenDiagnostics()
+    {
+        var ruleActions = new Dictionary<string, RuleAction>
+        {
+            ["XX0001"] = RuleAction.Warning,
+            ["XX0002"] = RuleAction.Hidden,
+        };
+
+        Assert.Equal(
+            [new("", 0, 0, "warning", "XX0001")], ReportedDiagnostic.From(Project, HiddenAndWarning(), ruleActions));
+    }
+
+    /// <summary>XX0001 is hidden and XX0002 is a warning.</summary>
+    private static Diagnostic[] HiddenAndWarning() =>
+    [
+        Create("XX0001", DiagnosticSeverity.Hidden),
+        Create("XX0002", DiagnosticSeverity.Warning),
+    ];
+
+    private static Diagnostic Create(string id, DiagnosticSeverity severity) =>
+        Diagnostic.Create(
+            new DiagnosticDescriptor(id, "Title", "Message.", "Test", severity, isEnabledByDefault: true), Location.None);
 
     private static string InProject(params string[] parts) => Path.Combine([Project, .. parts]);
 }

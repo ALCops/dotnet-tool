@@ -162,7 +162,18 @@ jobs:
           # every leg has a result file needs them.
           retention-days: 7
 
+      # Microsoft's symbol packages for the parity tests (D28), which the first run downloads. The fixture's app.json
+      # pins the BC version, so its hash is the key.
+      - name: Cache Microsoft's symbols for the parity tests
+        uses: actions/cache@v4
+        with:
+          path: ~/.alcops/test-symbols
+          key: test-symbols-${{ runner.os }}-${{ hashFiles('tests/ALCops.Mcp.Tests/Fixtures/MicrosoftSymbolsProject/app.json') }}
+
       - name: Test
+        env:
+          # The parity tests fail, and are not skipped, when alc or the symbols are missing.
+          ALCOPS_TESTS_REQUIRE_PARITY: "1"
         run: dotnet test --configuration Release --no-build --logger "trx;LogFileName=results-floor-${{ matrix.os }}.trx"
 
       - name: Upload test results
@@ -237,6 +248,14 @@ jobs:
           name: test-build-${{ matrix.os }}
           path: test-build
 
+      # Microsoft's symbol packages for the parity tests (D28), which the first run downloads. The fixture's app.json
+      # pins the BC version, so its hash is the key.
+      - name: Cache Microsoft's symbols for the parity tests
+        uses: actions/cache@v4
+        with:
+          path: ~/.alcops/test-symbols
+          key: test-symbols-${{ runner.os }}-${{ hashFiles('test-build/Fixtures/MicrosoftSymbolsProject/app.json') }}
+
       - name: Download BC DevTools v${{ matrix.version }}
         shell: bash
         run: |
@@ -303,6 +322,8 @@ jobs:
         env:
           BCDEVELOPMENTTOOLSPATH: ${{ env.BCDEVTOOLS_FULL }}
           ALCOPS_TESTS_REQUIRE_ALMCP: ${{ env.BCDEVTOOLS_FULL && '1' || '' }}
+          # As at the floor: also red for a version without the full payload, which has no alc to compare with.
+          ALCOPS_TESTS_REQUIRE_PARITY: "1"
         run: |
           echo "Testing the prebuilt binary with BC DevTools v${{ matrix.version }}"
           if [ -n "$BCDEVELOPMENTTOOLSPATH" ]; then
