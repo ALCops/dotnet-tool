@@ -259,8 +259,8 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
     /// The compiler loads them on first use, through one loader for the whole workspace that is pointed
     /// at one project's package cache at a time. Two projects that load at the same moment can therefore
     /// look in each other's cache, and a package missed that way stays missing. So the load happens here,
-    /// one project at a time; later compilations of the project reuse what it found. First come the packages of
-    /// the project itself, then those of the loaded projects it depends on.
+    /// one project at a time; later compilations of the project reuse what it found. The packages of the loaded
+    /// projects it depends on load with it, project by project in the order in which they were added to the workspace.
     /// </para>
     /// <para>
     /// The first compilation of a project logs the dependencies that could not be loaded, for that project and for
@@ -275,22 +275,19 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
             var compilation = await project.GetCompilationAsync(ct)
                 ?? throw new InvalidOperationException($"Failed to get the compilation of {project.Name}.");
 
-            // Asking for the load errors loads the project's own packages. This comes before the lookup, because
-            // Compilation.GetDiagnostics, and so Microsoft's hosts, does it in that order too. The lookup starts with
-            // the packages of the loaded dependencies. One that lacks a package gets it from the shared loader, but
-            // only when this project has loaded it by then, and it does not look again (#142).
+            // Asking for the load errors of a project loads its own packages. The shared loader keeps what the first
+            // project finds or misses, so the order decides what the others get (F13). This is the order in which almcp
+            // compiles the projects. A lookup in the project that is asked for would start with its dependencies (#142).
             // The loads cannot be cancelled and are not repeated, so what they reported is recorded before the token counts.
-            RecordLoadFailures(project, compilation);
-
-            // Any lookup across modules loads the other references; the name does not have to exist.
-            _ = compilation.GetApplicationObjectTypeSymbolsByNameAcrossModulesAndNamespaces(SymbolKind.Table, "");
-
-            foreach (var dependency in LoadedDependencies(project))
+            foreach (var loaded in WithLoadedDependencies(project))
             {
-                // The compilation that the project references, so this compiles nothing again.
-                if (await dependency.GetCompilationAsync(CancellationToken.None) is { } referenced)
-                    RecordLoadFailures(dependency, referenced);
+                // The compilations that the project references, so this compiles nothing again.
+                if (await loaded.GetCompilationAsync(CancellationToken.None) is { } referenced)
+                    RecordLoadFailures(loaded, referenced);
             }
+
+            // Any lookup across modules loads what is left of the references; the name does not have to exist.
+            _ = compilation.GetApplicationObjectTypeSymbolsByNameAcrossModulesAndNamespaces(SymbolKind.Table, "");
 
             ct.ThrowIfCancellationRequested();
             return compilation;
@@ -327,6 +324,16 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
             .GetProjectsThatThisProjectTransitivelyDependsOn(project.Id)
             .Select(id => project.Solution.GetProject(id)!)
             .OrderBy(dependency => dependency.FilePath, StringComparer.Ordinal);
+
+    /// <summary>
+    /// <paramref name="project"/> and the loaded projects that it depends on, in the order in which they were added to
+    /// the workspace.
+    /// </summary>
+    private static IEnumerable<Project> WithLoadedDependencies(Project project)
+    {
+        var ids = LoadedDependencies(project).Select(dependency => dependency.Id).Append(project.Id).ToHashSet();
+        return project.Solution.Projects.Where(p => ids.Contains(p.Id));
+    }
 
     /// <summary>
     /// Decides and logs once per load what failed. A later compilation has the errors of the load it reuses, and the
