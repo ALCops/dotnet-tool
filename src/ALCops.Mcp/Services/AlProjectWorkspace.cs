@@ -262,7 +262,10 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
     /// one project at a time; later compilations of the project reuse what it found. The lookup loads the
     /// references of the loaded projects it depends on as well.
     /// </para>
-    /// <para>The first compilation of a project logs the dependencies that could not be loaded.</para>
+    /// <para>
+    /// The first compilation of a project logs the dependencies that could not be loaded, for that project and for
+    /// the loaded projects it depends on.
+    /// </para>
     /// </summary>
     public async ValueTask<Compilation> GetCompilationAsync(Project project, CancellationToken ct)
     {
@@ -277,6 +280,13 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
 
             // That load cannot be cancelled and is not repeated, so what it reported is recorded before the token counts.
             RecordLoadFailures(project, compilation);
+            foreach (var dependency in LoadedDependencies(project))
+            {
+                // The compilation that the project references, so this compiles nothing again.
+                if (await dependency.GetCompilationAsync(CancellationToken.None) is { } referenced)
+                    RecordLoadFailures(dependency, referenced);
+            }
+
             ct.ThrowIfCancellationRequested();
             return compilation;
         }
@@ -287,11 +297,31 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
     }
 
     /// <summary>
-    /// The dependencies of the project that could not be loaded (<see cref="DependencyLoadFailures"/>), as they were
-    /// when its references loaded. Empty before the first <see cref="GetCompilationAsync"/>.
+    /// The dependencies that could not be loaded (<see cref="DependencyLoadFailures"/>), as they were when the
+    /// references loaded: first those of the project itself, then those of the loaded projects it depends on, whose
+    /// source it compiles against. Each of the latter ends with the name and the folder of the project it belongs to.
+    /// Empty before the first <see cref="GetCompilationAsync"/>.
     /// </summary>
-    public IReadOnlyList<string> GetLoadFailures(ProjectId projectId) =>
-        _loadFailures.TryGetValue(projectId, out var recorded) ? recorded.Failures : [];
+    public IReadOnlyList<string> GetLoadFailures(ProjectId projectId)
+    {
+        return
+        [
+            .. Recorded(projectId),
+            .. from dependency in LoadedDependencies(CurrentSolution.GetProject(projectId)!)
+               from failure in Recorded(dependency.Id)
+               select $"{failure} (in {dependency.Name}, {FolderOf(dependency)})",
+        ];
+
+        IReadOnlyList<string> Recorded(ProjectId id) =>
+            _loadFailures.TryGetValue(id, out var recorded) ? recorded.Failures : [];
+    }
+
+    /// <summary>The loaded projects that <paramref name="project"/> depends on, indirect ones included, by folder.</summary>
+    private static IEnumerable<Project> LoadedDependencies(Project project) =>
+        project.Solution.GetProjectDependencyGraph()
+            .GetProjectsThatThisProjectTransitivelyDependsOn(project.Id)
+            .Select(id => project.Solution.GetProject(id)!)
+            .OrderBy(dependency => dependency.FilePath, StringComparer.Ordinal);
 
     /// <summary>
     /// Decides and logs once per load what failed. A later compilation has the errors of the load it reuses, and the

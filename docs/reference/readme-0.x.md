@@ -94,7 +94,7 @@ Every native tool reports a failure the same way: the MCP result has `isError: t
 | `reason` | For `NotFound`, `Unavailable`, and a `Faulted` write. |
 | `candidates` | For `Ambiguous` and `NotFound` / `NoFixForEquivalenceKey`: `[{ equivalenceKey, title, providerName }]`. |
 | `filePath`, `diagnosticId` | When the error concerns one file or rule. |
-| `detail` | For `NotFound` with reason `NoDiagnosticAtPosition`, `NoFixForDiagnostic`, `NoFixForEquivalenceKey` or `UnsupportedFix` when packages of dependencies could not be loaded (the compiler's errors, one per line, at most five and a count of the rest), `Faulted` from an exception (its full type name) and `Unavailable` / `AlmcpCallFailed` (the text almcp returned). An answer of `apply_fix_all` that is not an error, with or without occurrences, has the lines about packages in the `warning` of its result instead. |
+| `detail` | For `NotFound` with reason `NoDiagnosticAtPosition`, `NoFixForDiagnostic`, `NoFixForEquivalenceKey` or `UnsupportedFix` when packages of dependencies could not be loaded (the compiler's errors, one per line, at most five and a count of the rest; an error about the packages of a loaded project that this one depends on ends with the name and folder of that project, whose package cache is the one to fix), `Faulted` from an exception (its full type name) and `Unavailable` / `AlmcpCallFailed` (the text almcp returned). An answer of `apply_fix_all` that is not an error, with or without occurrences, has the lines about packages in the `warning` of its result instead. |
 
 | `error` | Meaning | What to do | `reason` |
 |---------|---------|------------|----------|
