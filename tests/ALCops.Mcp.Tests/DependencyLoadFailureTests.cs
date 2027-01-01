@@ -1,3 +1,4 @@
+using ALCops.Mcp.Models;
 using ALCops.Mcp.Services;
 using ALCops.Mcp.Tests.Spikes;
 using ALCops.Mcp.Tools;
@@ -36,8 +37,7 @@ public sealed class DependencyLoadFailureTests : IDisposable
     public async Task GetFixes_DamagedPackage_NamesItInDetail()
     {
         var project = CopyFixture("DependencyConsumer");
-        var package = Path.Combine(CreatePackageCache(project), PackageName);
-        Assert.Empty(await AlCompiler.CompileAsync(TestAnalyzers.GetFixturePath("Dependency"), package, ct: _cts.Token));
+        var package = await BuildPackageAsync("Dependency", Path.Combine(CreatePackageCache(project), PackageName));
         await StandardOutputGuardTests.DamageSymbolsAsync(package);
 
         var result = await GetFixesAsync(project, "ConsumerMgt.al", UseValidate, 8, 25);
@@ -52,10 +52,39 @@ public sealed class DependencyLoadFailureTests : IDisposable
     public async Task GetFixes_IntactPackage_HasNoDetail()
     {
         var project = CopyFixture("DependencyConsumer");
-        var package = Path.Combine(CreatePackageCache(project), PackageName);
-        Assert.Empty(await AlCompiler.CompileAsync(TestAnalyzers.GetFixturePath("Dependency"), package, ct: _cts.Token));
+        await BuildPackageAsync("Dependency", Path.Combine(CreatePackageCache(project), PackageName));
 
         AssertNoDetail(await GetFixesAsync(project, "ConsumerMgt.al", UseValidate, 1, 1), "NoDiagnosticAtPosition");
+    }
+
+    /// <summary>
+    /// The compiler remembers the manifests of 100 packages. In a larger package cache it reads an invalid file again
+    /// for every dependency, and reports it with a dependency that loads.
+    /// </summary>
+    [AlCompilerFact]
+    public async Task GetFixes_InvalidFileOfAnotherAppInALargePackageCache_HasNoDetail()
+    {
+        var project = CopyFixture("DependencyConsumer");
+        var packageCache = await CreateLargePackageCacheWithAnInvalidFileAsync(project);
+        await BuildPackageAsync("Dependency", Path.Combine(packageCache, PackageName));
+
+        // The control: the dependency loads, because the rule is found on a field of it.
+        ToolResultAssert.Ok(await GetFixesAsync(project, "ConsumerMgt.al", UseValidate, 8, 25));
+        AssertNoDetail(await GetFixesAsync(project, "ConsumerMgt.al", UseValidate, 1, 1), "NoDiagnosticAtPosition");
+    }
+
+    /// <summary>The counterpart of the test above: the package of the dependency is listed, and only that one.</summary>
+    [AlCompilerFact]
+    public async Task GetFixes_DamagedPackageInALargePackageCache_NamesOnlyThatPackage()
+    {
+        var project = CopyFixture("DependencyConsumer");
+        var packageCache = await CreateLargePackageCacheWithAnInvalidFileAsync(project);
+        await StandardOutputGuardTests.DamageSymbolsAsync(
+            await BuildPackageAsync("Dependency", Path.Combine(packageCache, PackageName)));
+
+        var result = await GetFixesAsync(project, "ConsumerMgt.al", UseValidate, 8, 25);
+
+        Assert.Contains(PackageName, Assert.Single(DetailLines(result, "NoDiagnosticAtPosition")), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -83,7 +112,7 @@ public sealed class DependencyLoadFailureTests : IDisposable
         Assert.Equal(before, await File.ReadAllTextAsync(file, _cts.Token));
     }
 
-    /// <summary>Zero occurrences is a success for <c>apply_fix_all</c>, so this is one of the other reasons.</summary>
+    /// <summary>Zero occurrences is a success for <c>apply_fix_all</c>; the one here is on the project's own table.</summary>
     [Fact]
     public async Task ApplyFixAll_EmptyPackageFile_NamesTheDependencyInDetail()
     {
@@ -91,9 +120,9 @@ public sealed class DependencyLoadFailureTests : IDisposable
 
         var result = await ApplyFixAllTool.ApplyFixAll(
             _sessions, new CodeFixRunner(), TestAnalyzers.CreateAnalyzerResolver().Resolver, new GuardedFileWriter(),
-            project, UseValidate, "document", Path.Combine(project, "Nope.al"), cancellationToken: _cts.Token);
+            project, UseValidate, equivalenceKey: "no-such-key", cancellationToken: _cts.Token);
 
-        AssertNamesTheDependency(DetailLines(result, "FileNotInProject"));
+        AssertNamesTheDependency(DetailLines(result, "NoFixForEquivalenceKey"));
     }
 
     /// <summary>The compiler reports a missing package cache once per dependency, without naming one.</summary>
@@ -134,6 +163,43 @@ public sealed class DependencyLoadFailureTests : IDisposable
         SetDependencies(project, 1);
 
         AssertNoDetail(await GetFixesAsync(project, file, "LC0020", line, 17), reason);
+    }
+
+    /// <summary>The package cache has nothing to do with these answers, and they come before any compilation.</summary>
+    [Theory]
+    [InlineData("ConsumerMgt.al", "ZZ9999", "NoFixProvider")]
+    [InlineData("Nope.al", UseValidate, "FileNotInProject")]
+    public async Task ReasonFoundWithoutTheCompilation_HasNoDetail(string file, string diagnosticId, string reason)
+    {
+        var project = CreateProjectWithEmptyPackageFile();
+
+        AssertNoDetail(await GetFixesAsync(project, file, diagnosticId, 8, 25), reason);
+        AssertNoDetail(
+            await ApplyFixAllTool.ApplyFixAll(
+                _sessions, new CodeFixRunner(), TestAnalyzers.CreateAnalyzerResolver().Resolver, new GuardedFileWriter(),
+                project, diagnosticId, "document", Path.Combine(project, file), cancellationToken: _cts.Token),
+            reason);
+    }
+
+    /// <summary>Every reason, including the ones that the real analyzers cannot produce.</summary>
+    [Fact]
+    public async Task Detail_IsOnlyForAReasonThatDependsOnTheSymbols()
+    {
+        var session = await _sessions.GetOrLoadProjectAsync(CreateProjectWithEmptyPackageFile(), _cts.Token);
+
+        var described = new List<FixNotFoundReason>();
+        foreach (var reason in Enum.GetValues<FixNotFoundReason>())
+        {
+            if (await DependencyLoadFailures.DescribeAsync(session, reason, _cts.Token) is not null)
+                described.Add(reason);
+        }
+
+        Assert.Equal(
+            [
+                FixNotFoundReason.NoDiagnosticAtPosition, FixNotFoundReason.NoFixForDiagnostic,
+                FixNotFoundReason.NoFixForEquivalenceKey, FixNotFoundReason.UnsupportedFix,
+            ],
+            described);
     }
 
     [Fact]
@@ -199,6 +265,23 @@ public sealed class DependencyLoadFailureTests : IDisposable
         await GetFixesTool.GetFixes(
             _sessions, new CodeFixRunner(), TestAnalyzers.CreateAnalyzerResolver().Resolver,
             project, Path.Combine(project, file), diagnosticId, line, column, cancellationToken: _cts.Token);
+
+    private async Task<string> BuildPackageAsync(string fixture, string package)
+    {
+        Assert.Empty(await AlCompiler.CompileAsync(TestAnalyzers.GetFixturePath(fixture), package, ct: _cts.Token));
+        return package;
+    }
+
+    /// <summary>More packages than the compiler remembers, none of them a dependency, and one file that is no package.</summary>
+    private async Task<string> CreateLargePackageCacheWithAnInvalidFileAsync(string project)
+    {
+        var packageCache = CreatePackageCache(project);
+        var other = await BuildPackageAsync("InternalsProvider", Path.Combine(packageCache, "Other_0.app"));
+        for (var i = 1; i < 110; i++)
+            File.Copy(other, Path.Combine(packageCache, $"Other_{i}.app"));
+        await File.WriteAllBytesAsync(Path.Combine(packageCache, "Zz_Unrelated_1.0.0.0.app"), [], _cts.Token);
+        return packageCache;
+    }
 
     private string CreateProjectWithEmptyPackageFile()
     {
