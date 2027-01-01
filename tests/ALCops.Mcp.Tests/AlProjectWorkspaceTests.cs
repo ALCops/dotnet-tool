@@ -1011,9 +1011,11 @@ public sealed class AlProjectWorkspaceTests : IDisposable
 
     // --- Packages shared between projects (F13, #123) --------------------------------------------
     //
-    // The tests named Today_* assert a gap with al compile, so they pass while it exists. The compiler's
-    // one symbol loader keeps what it found for a reference, whichever project asked first. Each message
-    // states the outcome that replaces the assertion once #123 is decided.
+    // The tests named Today_* assert a gap with al compile, so they pass while it exists. Each message states
+    // the outcome that replaces the assertion once the gap is closed. The first two gaps are the sharing of
+    // #123: the compiler's one symbol loader keeps what it found for a reference, whichever project asked
+    // first. The one of a propagating dependency without packages comes from the project reference instead,
+    // and the options of #123 do not close it (F13).
 
     /// <summary>
     /// A project without downloaded packages takes the propagated dependencies away from a complete
@@ -1099,7 +1101,8 @@ public sealed class AlProjectWorkspaceTests : IDisposable
                 new("DependencyUserCaller.al", 5, 26, "error", "AL0185"),
             ],
             await DiagnosticsAsync(consumer),
-            parity: "no diagnostic, because the package cache of the consumer is complete.");
+            parity: "no diagnostic, because the package cache of the consumer is complete.",
+            issue: "F13");
 
         // The failure of the dependency also counts as the consumer's own, without a project name.
         const string Failure = "AL1021: The package cache path has not been specified.";
