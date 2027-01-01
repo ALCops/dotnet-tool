@@ -65,7 +65,7 @@ Build and test instructions are in [AGENTS.md](AGENTS.md). Every pull request ca
 | Document | What it is |
 |---|---|
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | The target design: hosts, components, commands, configuration, projects, compilation, tools, writers and the edit host, packaging, platforms, the host contract, what moves from `mcp-server`, migration from 0.x and open questions. |
-| [docs/adr/README.md](docs/adr/README.md) | Decision records D1 to D28, one per decision, with rationale and rejected alternatives. |
+| [docs/adr/README.md](docs/adr/README.md) | Decision records D1 to D29, one per decision, with rationale and rejected alternatives. |
 | [docs/reference/findings.md](docs/reference/findings.md) | Verified facts F1 to F30 with their evidence: Microsoft's AL tooling, the 0.x server, the BC SDK at the compile floor, NuGet and the other ALCops repositories. |
 | [docs/work-packages.md](docs/work-packages.md) | The plan: WP00 to WP13, their dependencies, and related work in other repositories. |
 

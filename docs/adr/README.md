@@ -22,7 +22,7 @@ Every decision that shapes the ALCops .NET tool, one file per decision, with the
 
 ## Index
 
-D1, D10 and D13 to D18 were taken on 2026-12-19, in the design discussion about bringing the MCP server into the VS Code extension. D19 and D20 were taken on 2026-12-23, when the 1.0 redesign started. D2 to D9, D11 and D12 were taken on 2026-12-28, in the discussions about the structure, the package, the repository and the npm package. D21 and D22 carry over principles of ALCops/mcp-server. D23 to D27 were taken on 2026-12-30, in the interview that stress-tested the design before the repository was created; the same interview superseded D11 and added a clarification to D8. D28 was taken by the work-package loop on 2026-12-31, the way [ARCHITECTURE section 16](../ARCHITECTURE.md#16-open-questions) describes: the recommended option, recorded as "Proposed, taken by the loop, needs review" until a human confirms it.
+D1, D10 and D13 to D18 were taken on 2026-12-19, in the design discussion about bringing the MCP server into the VS Code extension. D19 and D20 were taken on 2026-12-23, when the 1.0 redesign started. D2 to D9, D11 and D12 were taken on 2026-12-28, in the discussions about the structure, the package, the repository and the npm package. D21 and D22 carry over principles of ALCops/mcp-server. D23 to D27 were taken on 2026-12-30, in the interview that stress-tested the design before the repository was created; the same interview superseded D11 and added a clarification to D8. D28 was taken by the work-package loop on 2026-12-31, the way [ARCHITECTURE section 16](../ARCHITECTURE.md#16-open-questions) describes: the recommended option, recorded as "Proposed, taken by the loop, needs review" until a human confirms it. D29 was taken by the maintainer on 2027-01-01, when the review of WP04.3 stalled on a rule that no Microsoft host has.
 
 | # | Title | Status | Date |
 |---|---|---|---|
@@ -54,3 +54,4 @@ D1, D10 and D13 to D18 were taken on 2026-12-19, in the design discussion about 
 | [D26](0026-analyze-takes-files-and-returns-one-document-for-all-projects.md) | `analyze` takes files and returns one document for all projects | Accepted | 2026-12-30 |
 | [D27](0027-al-style-option-names-and-one-name-per-concept.md) | `al`-style option names, and one name per concept | Accepted | 2026-12-30 |
 | [D28](0028-parity-fixtures-declare-dependencies-and-ci-downloads-symbols.md) | The parity fixtures declare their dependencies, and CI downloads the symbols | Proposed | 2026-12-31 |
+| [D29](0029-match-microsofts-hosts-by-default.md) | Match Microsoft's hosts by default | Accepted | 2027-01-01 |
