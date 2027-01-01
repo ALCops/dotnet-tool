@@ -16,7 +16,8 @@ namespace ALCops.Mcp.Tests;
 /// <summary>
 /// A dependency whose package the compiler cannot load (issue #131): the fix tools' <c>NotFound</c> names it in
 /// <c>detail</c>, because "nothing found" is then not the same as "nothing to fix", and the log names it once per load.
-/// For the same reason <c>apply_fix_all</c> without occurrences names it in <c>warning</c> (issue #135).
+/// For the same reason every success of <c>apply_fix_all</c> names it in <c>warning</c>, without occurrences
+/// (issue #135) and with them (issue #138).
 /// </summary>
 public sealed class DependencyLoadFailureTests : IDisposable
 {
@@ -30,6 +31,8 @@ public sealed class DependencyLoadFailureTests : IDisposable
 
     /// <summary>How the warning of <c>apply_fix_all</c> starts, before the line per failure.</summary>
     private const string IncompleteCompilation = "Packages of dependencies could not be loaded";
+
+    private const string IgnoredFilePath = "filePath is ignored when scope='project'; the scope is the whole project.";
 
     private readonly string _root = Path.Combine(Path.GetTempPath(), $"alcops-load-failure-test-{Guid.NewGuid():N}");
     private readonly ProjectSessionManager _sessions = new(new ProjectLoader());
@@ -270,7 +273,7 @@ public sealed class DependencyLoadFailureTests : IDisposable
             project, NoOccurrences, filePath: Path.Combine(project, "ConsumerMgt.al")));
 
         Assert.Equal(3, warning.Length);
-        Assert.StartsWith("filePath is ignored when scope='project'", warning[0], StringComparison.Ordinal);
+        Assert.Equal(IgnoredFilePath, warning[0]);
         Assert.StartsWith(IncompleteCompilation, warning[1], StringComparison.Ordinal);
         AssertNamesTheDependency(warning[2..]);
     }
@@ -283,6 +286,69 @@ public sealed class DependencyLoadFailureTests : IDisposable
         await BuildPackageAsync("Dependency", Path.Combine(CreatePackageCache(project), PackageName));
 
         Assert.Null(NoOccurrencesWarning(await ApplyFixAllAsync(project, NoOccurrences)));
+    }
+
+    // --- The warning of apply_fix_all with occurrences -------------------------------------------
+
+    /// <summary>
+    /// One of the two occurrences is on a field of the dependency, so the compiler misses it without the package's
+    /// symbols. Issue #138: the answer had the other one and no warning, which reads as "all fixed".
+    /// </summary>
+    [AlCompilerFact]
+    public async Task ApplyFixAll_DamagedPackageHidesOneOfTwoOccurrences_WarnsAboutThePackage()
+    {
+        var project = CopyFixture("DependencyConsumer");
+        var intact = Path.Combine(CreateFolder("intact"), "DependencyConsumer");
+        TestAnalyzers.CopyDirectory(project, intact);
+        await BuildPackageAsync("Dependency", Path.Combine(CreatePackageCache(intact), PackageName));
+        await StandardOutputGuardTests.DamageSymbolsAsync(
+            await BuildPackageAsync("Dependency", Path.Combine(CreatePackageCache(project), PackageName)));
+
+        // The control, in a workspace of its own (#123): both occurrences, and nothing to warn about.
+        using var otherSessions = new ProjectSessionManager(new ProjectLoader());
+        Assert.Null(CompletedWarning(
+            await ApplyFixAllAsync(intact, UseValidate, sessions: otherSessions), diagnosticsFound: 2));
+
+        var warning = CompletedWarning(await ApplyFixAllAsync(project, UseValidate), diagnosticsFound: 1)?.Split('\n');
+
+        Assert.NotNull(warning);
+        Assert.Equal(2, warning.Length);
+        Assert.StartsWith(IncompleteCompilation, warning[0], StringComparison.Ordinal);
+        Assert.StartsWith("AL1023: ", warning[1], StringComparison.Ordinal);
+        Assert.Contains(PackageName, warning[1], StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ApplyFixAll_EmptyPackageFileAndAnOccurrence_WarnsAboutTheDependency(bool dryRun)
+    {
+        var project = CreateProjectWithEmptyPackageFile();
+
+        var warning = CompletedWarning(
+            await ApplyFixAllAsync(project, UseValidate, dryRun: dryRun), diagnosticsFound: 1, dryRun)?.Split('\n');
+
+        Assert.NotNull(warning);
+        Assert.StartsWith(IncompleteCompilation, warning[0], StringComparison.Ordinal);
+        AssertNamesTheDependency(warning[1..]);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ApplyFixAll_OccurrenceAndIgnoredFilePath_HasBothWarnings(bool dryRun)
+    {
+        var project = CreateProjectWithEmptyPackageFile();
+
+        var warning = CompletedWarning(
+            await ApplyFixAllAsync(project, UseValidate, filePath: Path.Combine(project, "ConsumerTable.al"), dryRun: dryRun),
+            diagnosticsFound: 1, dryRun)?.Split('\n');
+
+        Assert.NotNull(warning);
+        Assert.Equal(3, warning.Length);
+        Assert.Equal(IgnoredFilePath, warning[0]);
+        Assert.StartsWith(IncompleteCompilation, warning[1], StringComparison.Ordinal);
+        AssertNamesTheDependency(warning[2..]);
     }
 
     // --- Which failures are listed ---------------------------------------------------------------
@@ -459,6 +525,16 @@ public sealed class DependencyLoadFailureTests : IDisposable
         var root = ToolResultAssert.Ok(result);
         Assert.False(root.GetProperty("applied").GetBoolean());
         Assert.Equal(0, root.GetProperty("diagnosticsFound").GetInt32());
+        return root.GetProperty("warning").GetString();
+    }
+
+    /// <summary>Asserts that the result is the success for a computed fix-all, and returns its <c>warning</c>.</summary>
+    private static string? CompletedWarning(CallToolResult result, int diagnosticsFound, bool dryRun = false)
+    {
+        var root = ToolResultAssert.Ok(result);
+        Assert.Equal(!dryRun, root.GetProperty("applied").GetBoolean());
+        Assert.Equal(diagnosticsFound, root.GetProperty("diagnosticsFound").GetInt32());
+        Assert.Single(root.GetProperty("filesChanged").EnumerateArray());
         return root.GetProperty("warning").GetString();
     }
 
