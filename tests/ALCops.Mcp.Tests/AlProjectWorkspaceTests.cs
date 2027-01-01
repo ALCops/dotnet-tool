@@ -1011,11 +1011,11 @@ public sealed class AlProjectWorkspaceTests : IDisposable
 
     // --- Packages shared between projects (F13, #123) --------------------------------------------
     //
-    // The tests named Today_* assert a gap with al compile, so they pass while it exists. Each message states
-    // the outcome that replaces the assertion once the gap is closed. Most are the sharing of #123: the
-    // compiler's one symbol loader keeps what it found for a reference, whichever project asked first. The one
-    // of a propagating dependency without packages comes from the project reference instead, and the options
-    // of #123 do not close it (F13).
+    // The tests named Today_* assert a gap with al compile, or with almcp where the message says so, so they
+    // pass while it exists. Each message states the outcome that replaces the assertion once the gap is closed.
+    // Most are the sharing of #123: the compiler's one symbol loader keeps what it found for a reference,
+    // whichever project asked first. The one of a propagating dependency without packages comes from the
+    // project reference instead, and the options of #123 do not close it (F13).
 
     /// <summary>
     /// A project without downloaded packages takes the propagated dependencies away from a complete
@@ -1054,16 +1054,15 @@ public sealed class AlProjectWorkspaceTests : IDisposable
         await ReplaceInFileAsync(newerDependency, "DependencyMgt.al", "GetDescription", "GetNewDescription");
         var withNewer = await CreateConsumerOfTheNewerVersionAsync(newerDependency);
         var withOlder = await CreateConsumerOfTheNewerVersionAsync(dependency);
-        ReportedDiagnostic missingProcedure = new("ConsumerMgt.al", 8, 54, "error", "AL0132");
         await AssertAloneAgreesAsync(withNewer, []);
-        await AssertAloneAgreesAsync(withOlder, [missingProcedure]);
+        await AssertAloneAgreesAsync(withOlder, [ProcedureOfTheNewerVersion]);
 
         Assert.Empty(await DiagnosticsAsync(await LoadAsync(withNewer)));
 
         AssertGap(
             today: [],
             await DiagnosticsAsync(await LoadAsync(withOlder)),
-            parity: $"[{missingProcedure}], because version 1.0 in the project's own package cache lacks the procedure.");
+            parity: $"[{ProcedureOfTheNewerVersion}], because version 1.0 in the project's own package cache lacks the procedure.");
     }
 
     /// <summary>
@@ -1220,7 +1219,8 @@ public sealed class AlProjectWorkspaceTests : IDisposable
 
     /// <summary>
     /// The other order is the sharing of <see cref="Today_AProjectWithoutPackagesHidesThePropagatedDependenciesOfALaterOne"/>,
-    /// between two projects of which one depends on the other. almcp 30.0.47 reports the same.
+    /// between two projects of which one depends on the other. almcp 30.0.47 reports the same, with AL1045 for the
+    /// missing folder of the consumer.
     /// </summary>
     [AlCompilerFact]
     public async Task Today_AConsumerWithoutPackages_HidesThePropagatedDependenciesOfALaterDependency()
@@ -1234,7 +1234,30 @@ public sealed class AlProjectWorkspaceTests : IDisposable
         AssertGap(
             today: s_withoutThePropagatedDependency,
             await DiagnosticsAsync(dependency),
-            parity: "no diagnostic, because the package cache of the project is complete.");
+            parity: "no diagnostic, because the package cache of the project is complete. But almcp 30.x reports these " +
+                "errors too in this load order, which is the order it compiles in, and the tool follows it (D29).");
+        Assert.Equal([new("", 0, 0, "error", "AL1021")], await DiagnosticsAsync(consumer));
+    }
+
+    /// <summary>
+    /// The same load order, but the dependency is asked for first, so it loads before the consumer and agrees with
+    /// <c>al compile</c>. almcp 30.0.47 starts with the consumer here too, because it compiles all loaded projects.
+    /// </summary>
+    [AlCompilerFact]
+    public async Task Today_AConsumerWithoutPackages_LeavesALaterDependencyThatIsAskedForFirstItsPackages()
+    {
+        var (dependencyPath, consumerPath) = await CreateConsumerWithoutPackagesOfACompleteProjectAsync();
+
+        var consumer = await LoadAsync(consumerPath);
+        var dependency = await LoadAsync(dependencyPath);
+
+        AssertGap(
+            today: [],
+            await DiagnosticsAsync(dependency),
+            parity: $"[{string.Join("; ", s_withoutThePropagatedDependency.AsEnumerable())}] for almcp 30.x, which compiles " +
+                "the consumer first in this load order. The tool agrees with al compile, which reports nothing.",
+            issue: "F13");
+        Assert.Empty(await DiagnosticsAsync(consumer));
     }
 
     /// <summary>
@@ -1254,6 +1277,48 @@ public sealed class AlProjectWorkspaceTests : IDisposable
 
         AssertReferences(consumer, projects: [dependency], symbols: ["Dependency"]);
         Assert.Empty(await DiagnosticsAsync(dependency));
+        Assert.Empty(await DiagnosticsAsync(consumer));
+    }
+
+    /// <summary>
+    /// The other order is the sharing of <see cref="Today_AProjectGetsThePackageVersionOfAnEarlierOne"/>, between two
+    /// projects of which one depends on the other: the dependency gets the older version of the consumer.
+    /// </summary>
+    [AlCompilerFact]
+    public async Task Today_AConsumerWithAnOlderPackage_GivesALaterDependencyItsVersion()
+    {
+        var (dependencyPath, consumerPath) = await CreateConsumerWithAnOlderPackageAsync();
+
+        var consumer = await LoadAsync(consumerPath);
+        var dependency = await LoadAsync(dependencyPath);
+        await consumer.GetCompilationAsync(_cts.Token);
+
+        AssertGap(
+            today: [ProcedureOfTheNewerVersion],
+            await DiagnosticsAsync(dependency),
+            parity: "no diagnostic, because the project's own package cache has the version with the procedure. But almcp " +
+                "30.x reports this AL0132 too in this load order, which is the order it compiles in, and the tool follows it (D29).");
+        Assert.Empty(await DiagnosticsAsync(consumer));
+    }
+
+    /// <summary>
+    /// The same load order, but the dependency is asked for first, so it gets its own version and agrees with
+    /// <c>al compile</c>. almcp 30.0.47 starts with the consumer here too, because it compiles all loaded projects.
+    /// </summary>
+    [AlCompilerFact]
+    public async Task Today_AConsumerWithAnOlderPackage_LeavesALaterDependencyThatIsAskedForFirstItsVersion()
+    {
+        var (dependencyPath, consumerPath) = await CreateConsumerWithAnOlderPackageAsync();
+
+        var consumer = await LoadAsync(consumerPath);
+        var dependency = await LoadAsync(dependencyPath);
+
+        AssertGap(
+            today: [],
+            await DiagnosticsAsync(dependency),
+            parity: $"[{ProcedureOfTheNewerVersion}] for almcp 30.x, which compiles the consumer first in this load order. " +
+                "The tool agrees with al compile, which reports nothing.",
+            issue: "F13");
         Assert.Empty(await DiagnosticsAsync(consumer));
     }
 
@@ -1288,6 +1353,7 @@ public sealed class AlProjectWorkspaceTests : IDisposable
     private const string UseTheTable = "DependencyUser.Use(DependencyTable);";
     private const string CallTheNewProcedure = "DependencyTable.Description := DependencyUser.GetMgt().GetNewDescription();";
     private static readonly ReportedDiagnostic TableOfThePackage = new("DependencyUserCaller.al", 8, 28, "error", "AL0133");
+    private static readonly ReportedDiagnostic ProcedureOfTheNewerVersion = new("ConsumerMgt.al", 8, 54, "error", "AL0132");
     private static readonly ReportedDiagnostic ProcedureThroughThePackage = new("DependencyUserCaller.al", 8, 64, "error", "AL0132");
 
     /// <summary>What <see cref="CreateDependencyUserAsync"/> reports when it does not find its package.</summary>
