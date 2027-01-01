@@ -259,8 +259,8 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
     /// The compiler loads them on first use, through one loader for the whole workspace that is pointed
     /// at one project's package cache at a time. Two projects that load at the same moment can therefore
     /// look in each other's cache, and a package missed that way stays missing. So the load happens here,
-    /// one project at a time; later compilations of the project reuse what it found. The lookup loads the
-    /// references of the loaded projects it depends on as well.
+    /// one project at a time; later compilations of the project reuse what it found. First come the packages of
+    /// the project itself, then those of the loaded projects it depends on.
     /// </para>
     /// <para>
     /// The first compilation of a project logs the dependencies that could not be loaded, for that project and for
@@ -275,11 +275,16 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
             var compilation = await project.GetCompilationAsync(ct)
                 ?? throw new InvalidOperationException($"Failed to get the compilation of {project.Name}.");
 
-            // Any lookup across modules loads the references; the name does not have to exist.
+            // Asking for the load errors loads the project's own packages. This comes before the lookup, because
+            // Compilation.GetDiagnostics, and so Microsoft's hosts, does it in that order too. The lookup starts with
+            // the packages of the loaded dependencies. One that lacks a package gets it from the shared loader, but
+            // only when this project has loaded it by then, and it does not look again (#142).
+            // The loads cannot be cancelled and are not repeated, so what they reported is recorded before the token counts.
+            RecordLoadFailures(project, compilation);
+
+            // Any lookup across modules loads the other references; the name does not have to exist.
             _ = compilation.GetApplicationObjectTypeSymbolsByNameAcrossModulesAndNamespaces(SymbolKind.Table, "");
 
-            // That load cannot be cancelled and is not repeated, so what it reported is recorded before the token counts.
-            RecordLoadFailures(project, compilation);
             foreach (var dependency in LoadedDependencies(project))
             {
                 // The compilation that the project references, so this compiles nothing again.
