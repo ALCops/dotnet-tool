@@ -489,19 +489,9 @@ public sealed class ProjectReloadTests : IDisposable
     [Fact]
     public async Task AnExternalRulesetThatDoesNotAnswer_KeepsItsRulesAndTheEditApplies()
     {
-        using var probe = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
-        probe.Start();
-        var url = $"http://localhost:{((System.Net.IPEndPoint)probe.LocalEndpoint).Port}/";
-        probe.Stop();
+        var url = FreeLocalUrl();
         var ruleset = Path.Combine(Directory.CreateDirectory(_root).FullName, "custom.ruleset.json");
-        string Including(string action) =>
-            $$"""
-            {
-              "includedRuleSets": [{ "action": "Default", "path": "{{url}}external.json" }],
-              "rules": [{ "id": "LC0001", "action": "{{action}}" }]
-            }
-            """;
-        await File.WriteAllTextAsync(ruleset, Including("None"), _cts.Token);
+        await File.WriteAllTextAsync(ruleset, IncludingExternal(url, "None"), _cts.Token);
         var loader = new RulesetLoader();
         using (var server = new System.Net.HttpListener())
         {
@@ -514,12 +504,44 @@ public sealed class ProjectReloadTests : IDisposable
             Assert.Equal(RuleAction.None, (await loading)[PageRule]);
         }
 
-        await File.WriteAllTextAsync(ruleset, Including("Warning"), _cts.Token);
+        await File.WriteAllTextAsync(ruleset, IncludingExternal(url, "Warning"), _cts.Token);
 
         var rules = await loader.LoadAsync(ruleset);
         Assert.Equal(RuleAction.None, rules[PageRule]);
         Assert.Equal(RuleAction.Warning, rules["LC0001"]);
         Assert.Same(rules, await loader.LoadAsync(ruleset));
+    }
+
+    /// <summary>
+    /// A URL with a typo, or one that needs a sign-in, never gives rules. That must not keep a rule on that the project
+    /// switches off: apply_fix_all would write the fix.
+    /// </summary>
+    [Fact]
+    public async Task AnExternalRulesetThatNeverAnswered_DoesNotKeepAnEditFromApplying()
+    {
+        var url = FreeLocalUrl();
+        var ruleset = Path.Combine(Directory.CreateDirectory(_root).FullName, "custom.ruleset.json");
+        var loader = new RulesetLoader();
+        using var server = new System.Net.HttpListener();
+        server.Prefixes.Add(url);
+        server.Start();
+
+        Assert.Equal(RuleAction.Warning, Assert.Single(await LoadEditedAsync("Warning")).Value);
+        var rules = await LoadEditedAsync("None");
+
+        Assert.Equal(RuleAction.None, Assert.Single(rules).Value);
+        // Nothing answers a request now: the next call must not ask the URL again.
+        Assert.Same(rules, await loader.LoadAsync(ruleset).WaitAsync(TimeSpan.FromSeconds(5), _cts.Token));
+
+        async Task<Dictionary<string, RuleAction>> LoadEditedAsync(string action)
+        {
+            await File.WriteAllTextAsync(ruleset, IncludingExternal(url, action), _cts.Token);
+            var loading = loader.LoadAsync(ruleset);
+            var context = await server.GetContextAsync().WaitAsync(_cts.Token);
+            context.Response.StatusCode = 404;
+            context.Response.Close();
+            return await loading;
+        }
     }
 
     /// <summary>
@@ -958,6 +980,23 @@ public sealed class ProjectReloadTests : IDisposable
         File.WriteAllTextAsync(file, $$"""{ "variables": { "AppVersion": "{{version}}" } }""", _cts.Token);
 
     private static string VersionOf(ProjectSession session) => session.GetProject().ProjectDefinition!.Version.ToString();
+
+    /// <summary>On a port that was free a moment ago.</summary>
+    private static string FreeLocalUrl()
+    {
+        using var probe = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        probe.Start();
+        return $"http://localhost:{((System.Net.IPEndPoint)probe.LocalEndpoint).Port}/";
+    }
+
+    /// <summary>A ruleset with one rule of its own that includes one behind <paramref name="url"/>.</summary>
+    private static string IncludingExternal(string url, string action) =>
+        $$"""
+        {
+          "includedRuleSets": [{ "action": "Default", "path": "{{url}}external.json" }],
+          "rules": [{ "id": "LC0001", "action": "{{action}}" }]
+        }
+        """;
 
     private static FileStream Lock(string file) => new(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
 

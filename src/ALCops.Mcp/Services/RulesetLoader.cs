@@ -24,8 +24,9 @@ public sealed class RulesetLoader
     /// <summary>
     /// Loads a ruleset and all its included rulesets, returning a merged map of diagnosticId → action.
     /// Later rules override earlier ones. Local rules override included rulesets. Read again when one of its local
-    /// files has changed; a ruleset behind a URL only together with those. When one of them cannot be read, for example
+    /// files has changed; a ruleset behind a URL only together with those. When a local one cannot be read, for example
     /// because it is being saved, the rules stay as they were: without it, a rule that the project switched off would be on.
+    /// A URL that fails holds nothing up: what it last answered is used, and it adds no rules when it never answered.
     /// </summary>
     public async Task<Dictionary<string, RuleAction>> LoadAsync(string rulesetPath, bool enableExternalRulesets = true)
     {
@@ -39,7 +40,7 @@ public sealed class RulesetLoader
             fullPath, result, enableExternalRulesets, new HashSet<string>(StringComparer.OrdinalIgnoreCase), files);
         if (!complete && cached is not null)
         {
-            Console.Error.WriteLine($"Warning: The rules of {fullPath} stay as they were until all its rulesets can be read.");
+            Console.Error.WriteLine($"Warning: The rules of {fullPath} stay as they were until all its local rulesets can be read.");
             return cached.Rules;
         }
 
@@ -48,7 +49,7 @@ public sealed class RulesetLoader
     }
 
     /// <summary>Merges the rules of a ruleset and of those it includes into <paramref name="mergedRules"/>.</summary>
-    /// <returns>False when a ruleset could not be read. One that does not exist has no rules.</returns>
+    /// <returns>False when a local ruleset could not be read. One that does not exist has no rules.</returns>
     private async Task<bool> LoadRecursiveAsync(
         string pathOrUrl,
         Dictionary<string, RuleAction> mergedRules,
@@ -72,14 +73,18 @@ public sealed class RulesetLoader
         }
         catch (Exception ex)
         {
-            Console.Error.WriteLine($"Warning: Failed to load ruleset {pathOrUrl}: {ex.Message}");
+            if (!IsUrl(pathOrUrl))
+            {
+                Console.Error.WriteLine($"Warning: Failed to load ruleset {pathOrUrl}: {ex.Message}");
 
-            // A locked file keeps its stamp when it can be read again.
-            if (ex is IOException or UnauthorizedAccessException && !IsUrl(pathOrUrl))
-                files[pathOrUrl] = null;
-
-            if (!_external.TryGetValue(pathOrUrl, out doc))
+                // A locked file keeps its stamp when it can be read again.
+                if (ex is IOException or UnauthorizedAccessException)
+                    files[pathOrUrl] = null;
                 return false;
+            }
+
+            var consequence = _external.TryGetValue(pathOrUrl, out doc) ? "what it last answered is used" : "it adds no rules";
+            Console.Error.WriteLine($"Warning: Failed to load ruleset {pathOrUrl}, so {consequence}: {ex.Message}");
         }
 
         if (doc is null)
