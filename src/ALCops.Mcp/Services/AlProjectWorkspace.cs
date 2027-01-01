@@ -20,14 +20,6 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
     private readonly SemaphoreSlim _symbolGate = new(1, 1);
 
     /// <summary>
-    /// The symbol references that <see cref="SynchronizeProjectReferences"/> has taken away, for when one is
-    /// needed after all. Only used under the caller's gate, as is <see cref="_packageManifests"/>.
-    /// </summary>
-    private readonly Dictionary<ProjectId, ImmutableList<SymbolReferenceSpecification>> _replacedReferences = [];
-
-    private readonly PackageManifests _packageManifests = new();
-
-    /// <summary>
     /// Per project what the compiler reported when it loaded the references, and which of that is about a dependency.
     /// Written inside <see cref="_symbolGate"/>.
     /// </summary>
@@ -103,30 +95,33 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
     }
 
     /// <summary>
-    /// Adds a project reference for every dependency that a loaded project satisfies, by app ID and version, so
-    /// that the project compiles against the source and no longer against a package. The compiler's workspace
-    /// never does this itself, so it has to run after every add. Does nothing when there is nothing to change.
-    /// One call at a time, as for <see cref="AddProject"/>; a refresh may run meanwhile.
-    /// <para>
-    /// The symbol reference on that dependency goes, except where <see cref="FindNeededSymbolReferences"/> says
-    /// that a package needs it. The project wins over it, but the compiler makes symbols of the source for it,
-    /// which fails (AL1024) while the dependency has an extension of an object that cannot be found.
-    /// </para>
+    /// Replaces every symbol reference that a loaded project satisfies, by app ID and version, by a project
+    /// reference, as Microsoft's hosts do (D29): the project then compiles against the source and no longer
+    /// against a package. The compiler's workspace never does this itself, so it has to run after every add.
+    /// Does nothing when there is nothing to replace. One call at a time, as for <see cref="AddProject"/>; a
+    /// refresh may run meanwhile.
     /// </summary>
     /// <exception cref="InvalidOperationException">The references would make a cycle. Nothing is changed.</exception>
     public void SynchronizeProjectReferences()
     {
         var solution = CurrentSolution;
-        var added = (
+        var replaced = (
             from project in solution.Projects
+            from symbol in project.SymbolReferences
             from target in solution.Projects
-            where target.Id != project.Id
-                && DependenciesOf(project).Any(symbol => IsSatisfiedBy(symbol, target))
-                && project.ProjectReferences.All(reference => reference.ProjectId != target.Id)
-            select (Project: project, Target: target, Reference: new ProjectReference(target.Id, target.FilePath!))).ToList();
+            where target.Id != project.Id && IsSatisfiedBy(symbol, target)
+            select (Project: project, Symbol: symbol, Target: target)).ToList();
+
+        // app.json can declare a dependency twice.
+        var added = replaced
+            .Select(r => (r.Project, r.Target))
+            .Distinct()
+            .Where(r => r.Project.ProjectReferences.All(reference => reference.ProjectId != r.Target.Id))
+            .Select(r => (r.Project, r.Target, Reference: new ProjectReference(r.Target.Id, r.Target.FilePath!)))
+            .ToList();
 
         // Looks for a cycle in the references together, before the first one is applied.
-        var connected = added.Aggregate(solution, (fork, a) => fork.AddProjectReference(a.Project.Id, a.Reference));
+        _ = added.Aggregate(solution, (fork, a) => fork.AddProjectReference(a.Project.Id, a.Reference));
 
         // Not TryApplyChanges, for the same reason as in AddProject. The project references come first: a
         // compilation in between has both references, and never none.
@@ -136,148 +131,9 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
             Console.Error.WriteLine($"{FolderOf(project)} now compiles against the source of {target.Name} in {FolderOf(target)}.");
         }
 
-        var changed = added.Select(a => a.Project.Id).Concat(SynchronizeSymbolReferences(connected)).ToHashSet();
-
-        // A project that was compiled before keeps what it found for its symbol references, so also the error
-        // for the package that the loaded project now replaces. The projects that depend on it have kept what
-        // it propagates.
-        var graph = CurrentSolution.GetProjectDependencyGraph();
-        foreach (var id in changed.SelectMany(id => graph.GetProjectsThatTransitivelyDependOnThisProject(id).Prepend(id)).Distinct())
-            LookUpSymbolsAgain(id);
+        foreach (var (project, symbol, _) in replaced)
+            OnSymbolReferenceRemoved(project.Id, symbol);
     }
-
-    /// <summary>
-    /// Makes the projects that depend on <paramref name="edited"/> look up their symbols again. A symbol
-    /// reference on a loaded project gives the symbols of the source at the first compilation, or the failure
-    /// to make them, and the project keeps that whatever happens to the source. A project without such a
-    /// reference needs nothing: it sees the source through its project references.
-    /// <para>
-    /// The caller has the refresh gate of the edited project, so that the next call for it, or for a project
-    /// that depends on it, waits for this too. Below that gate only the workspace's own lock is taken, as for
-    /// a change of a document. The load gate is not needed, and must not be taken here: a refresh gate and the
-    /// load gate are never held together.
-    /// </para>
-    /// </summary>
-    public void OnSourceChanged(ProjectId edited)
-    {
-        var solution = CurrentSolution;
-        foreach (var id in solution.GetProjectDependencyGraph().GetProjectsThatTransitivelyDependOnThisProject(edited))
-        {
-            var project = solution.GetProject(id)!;
-            if (project.SymbolReferences.Any(symbol => ReferencedProjects(solution, project).Any(p => IsSatisfiedBy(symbol, p))))
-                LookUpSymbolsAgain(id);
-        }
-    }
-
-    /// <summary>Setting the same package cache makes the project's next compilation load its symbol references again.</summary>
-    private void LookUpSymbolsAgain(ProjectId id) =>
-        OnPackageCachePathsChanged(id, CurrentSolution.GetProject(id)!.PackageCachePaths);
-
-    /// <summary>
-    /// Takes away, or gives back, the symbol references next to the project references of
-    /// <paramref name="solution"/>. Returns the projects that changed.
-    /// </summary>
-    private List<ProjectId> SynchronizeSymbolReferences(Solution solution)
-    {
-        var changed = new List<ProjectId>();
-        var needed = FindNeededSymbolReferences(solution);
-        foreach (var project in solution.Projects)
-        {
-            foreach (var symbol in DependenciesOf(project).ToList())
-            {
-                if (ReferencedProjects(solution, project).FirstOrDefault(p => IsSatisfiedBy(symbol, p)) is not { } target)
-                    continue;
-
-                var isNeeded = needed.Contains((project.Id, target.Id));
-                if (isNeeded == project.SymbolReferences.Contains(symbol))
-                    continue;
-
-                var replaced = _replacedReferences.GetValueOrDefault(project.Id, []);
-                if (isNeeded)
-                {
-                    OnSymbolReferenceAdded(project.Id, symbol);
-                    _replacedReferences[project.Id] = replaced.Remove(symbol);
-                }
-                else
-                {
-                    OnSymbolReferenceRemoved(project.Id, symbol);
-                    _replacedReferences[project.Id] = replaced.Add(symbol);
-                }
-
-                changed.Add(project.Id);
-            }
-        }
-
-        return changed;
-    }
-
-    /// <summary>
-    /// The project references that need a symbol reference next to them. The compiler looks for the types that
-    /// a package uses only among the symbol references of the project that uses the package.
-    /// </summary>
-    private HashSet<(ProjectId Project, ProjectId Dependency)> FindNeededSymbolReferences(Solution solution)
-    {
-        var graph = solution.GetProjectDependencyGraph();
-        var needed = new HashSet<(ProjectId, ProjectId)>();
-        foreach (var project in solution.Projects.Where(p => p.ProjectReferences.Any()))
-        {
-            // The package's dependency can be further away than the project's own: then every project in
-            // between has to pass it on.
-            var below = graph.GetProjectsThatThisProjectTransitivelyDependsOn(project.Id).Select(id => solution.GetProject(id)!).ToList();
-            needed.UnionWith(
-                from used in FindProjectsThatPackagesUse(project, below)
-                from between in below.Prepend(project)
-                from target in between.ProjectReferences
-                where target.ProjectId == used
-                    || graph.GetProjectsThatThisProjectTransitivelyDependsOn(target.ProjectId).Contains(used)
-                select (between.Id, target.ProjectId));
-        }
-
-        return needed;
-    }
-
-    /// <summary>
-    /// Which of <paramref name="loaded"/>, the projects that <paramref name="project"/> depends on, the packages
-    /// that it compiles against depend on, themselves or through another package. A package that is not in the
-    /// package cache has no dependencies.
-    /// </summary>
-    private HashSet<ProjectId> FindProjectsThatPackagesUse(Project project, List<Project> loaded)
-    {
-        var packages = new Queue<SymbolReferenceSpecification>(
-            DependenciesOf(project).Where(symbol => !loaded.Any(p => IsSatisfiedBy(symbol, p))));
-        if (packages.Count == 0)
-            return [];
-
-        var manifests = _packageManifests.ReadAll(project.PackageCachePaths);
-        var seen = new HashSet<SymbolReferenceSpecification>();
-        var used = new HashSet<ProjectId>();
-        while (packages.TryDequeue(out var package))
-        {
-            if (!seen.Add(package))
-                continue;
-
-            // The compiler takes the highest version. That one is among these.
-            var dependencies = manifests
-                .Where(m => package.IsSatisfiedBy(m.AppPublisher, m.AppName, m.AppId, m.AppVersion))
-                .SelectMany(m => m.GetAllReferences());
-            foreach (var dependency in dependencies)
-            {
-                if (loaded.FirstOrDefault(p => HasAppId(p.ProjectDefinition, dependency.AppId)) is { } usedProject)
-                    used.Add(usedProject.Id);
-                else
-                    packages.Enqueue(dependency);
-            }
-        }
-
-        return used;
-    }
-
-    /// <summary>What app.json asks for, also where <see cref="SynchronizeProjectReferences"/> has taken the symbol reference away.</summary>
-    private IEnumerable<SymbolReferenceSpecification> DependenciesOf(Project project) =>
-        project.SymbolReferences.Concat(_replacedReferences.GetValueOrDefault(project.Id, []));
-
-    private static IEnumerable<Project> ReferencedProjects(Solution solution, Project project) =>
-        project.ProjectReferences.Select(reference => solution.GetProject(reference.ProjectId)!);
 
     private static bool IsSatisfiedBy(SymbolReferenceSpecification symbol, Project project) =>
         project.ProjectDefinition is { } app
@@ -326,7 +182,7 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
     /// null. By app ID only: a project that is too old to satisfy a dependency is on the cycle as well. A
     /// project that depends on itself is not a cycle here; the compiler reports that about app.json.
     /// </summary>
-    private List<Project>? FindCycle(Solution solution, ProjectInfo added)
+    private static List<Project>? FindCycle(Solution solution, ProjectInfo added)
     {
         var visited = new HashSet<ProjectId>();
         var path = new List<Project>();
@@ -339,8 +195,8 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
                 return false;
 
             path.Add(project);
-            if (DependenciesOf(project).Any(r => HasAppId(added.ProjectDefinition, r.AppId))
-                || Loaded(DependenciesOf(project)).Any(LeadsBack))
+            if (project.SymbolReferences.Any(r => HasAppId(added.ProjectDefinition, r.AppId))
+                || ReferencedProjects(project).Any(LeadsBack))
             {
                 return true;
             }
@@ -348,6 +204,11 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
             path.RemoveAt(path.Count - 1);
             return false;
         }
+
+        // A project that satisfies a reference has replaced it, and one that is too old has not.
+        IEnumerable<Project> ReferencedProjects(Project project) =>
+            project.ProjectReferences.Select(reference => solution.GetProject(reference.ProjectId)!)
+                .Concat(Loaded(project.SymbolReferences));
 
         IEnumerable<Project> Loaded(IEnumerable<SymbolReferenceSpecification> references) =>
             from reference in references

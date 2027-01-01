@@ -25,7 +25,7 @@ namespace ALCops.Mcp.Tests.Spikes;
 public sealed class LateAddedProjectSpikeTests : IDisposable
 {
     /// <summary>The DevTools the test runs on, which the CI matrix swaps after the build.</summary>
-    private static readonly FileVersionInfo DevTools =
+    internal static readonly FileVersionInfo DevTools =
         FileVersionInfo.GetVersionInfo(typeof(FileBasedWorkspace).Assembly.Location);
 
     private readonly ITestOutputHelper _output;
