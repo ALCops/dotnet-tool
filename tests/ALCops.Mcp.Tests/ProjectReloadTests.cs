@@ -234,6 +234,56 @@ public sealed class ProjectReloadTests : IDisposable
         Assert.Equal("1.10.0.0", VersionOf(session));
     }
 
+    /// <summary>
+    /// The compiler stops at the first file that exists and goes on without variables when it cannot read it. So do
+    /// the calls that follow while the file is locked.
+    /// </summary>
+    [Fact]
+    public async Task APropsFileLockedInTheFirstLoad_IsNotReplacedByTheOneAbove()
+    {
+        var (project, nearest) = await CopyWithTwoPropsFilesAsync();
+
+        using var locked = Lock(nearest);
+        var session = await LoadAsync(project);
+        var solution = session.Workspace.CurrentSolution;
+        Assert.Null(session.GetProject().ProjectDefinition!.Version);
+
+        Assert.Same(solution, (await LoadAsync(project)).Workspace.CurrentSolution);
+    }
+
+    [Theory]
+    [InlineData(false, "2.0.0.0")]
+    [InlineData(true, "1.0.0.0")]
+    public async Task APropsFileLockedInTheFirstLoad_IsFollowedAfterTheLock(bool isDeleted, string expected)
+    {
+        var (project, nearest) = await CopyWithTwoPropsFilesAsync();
+        ProjectSession session;
+        using (Lock(nearest))
+            session = await LoadAsync(project);
+
+        if (isDeleted)
+            File.Delete(nearest);
+
+        await LoadAsync(project);
+        Assert.Equal(expected, VersionOf(session));
+    }
+
+    /// <summary>It was not usable in the first load either, so the reload takes nothing away.</summary>
+    [Fact]
+    public async Task APropsFileLockedInTheFirstLoadAndThenHalfSaved_FailsNothing()
+    {
+        var (project, nearest) = await CopyWithTwoPropsFilesAsync();
+        ProjectSession session;
+        using (Lock(nearest))
+            session = await LoadAsync(project);
+
+        await File.WriteAllTextAsync(nearest, "{ \"variables\": ", _cts.Token);
+        TestAnalyzers.SetAppJson(project, "name", "\"Renamed\"");
+
+        await LoadAsync(project);
+        Assert.Equal("Renamed", session.GetProject().Name);
+    }
+
     // --- The references between loaded projects --------------------------------------------------
 
     /// <summary>
@@ -978,6 +1028,17 @@ public sealed class ProjectReloadTests : IDisposable
 
     private Task WritePropsAsync(string file, string version) =>
         File.WriteAllTextAsync(file, $$"""{ "variables": { "AppVersion": "{{version}}" } }""", _cts.Token);
+
+    /// <summary>A project that takes its version from a props file of its own, 2.0.0.0, with another one above it, 1.0.0.0.</summary>
+    private async Task<(string Project, string Nearest)> CopyWithTwoPropsFilesAsync()
+    {
+        var project = CopyFixture("AppJsonOptionsProject");
+        var nearest = Path.Combine(project, PropsFile);
+        TestAnalyzers.SetAppJson(project, "version", "\"$(AppVersion)\"");
+        await WritePropsAsync(Path.Combine(Path.GetDirectoryName(project)!, PropsFile), "1.0.0.0");
+        await WritePropsAsync(nearest, "2.0.0.0");
+        return (project, nearest);
+    }
 
     private static string VersionOf(ProjectSession session) => session.GetProject().ProjectDefinition!.Version.ToString();
 

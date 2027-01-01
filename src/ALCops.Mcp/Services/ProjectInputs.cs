@@ -27,9 +27,10 @@ internal sealed class ProjectInputs
 
     /// <summary>
     /// Stamp and text are null when the file does not exist. Also when it could not be read, so that the next call
-    /// tries again. The path is absolute.
+    /// tries again; <paramref name="IsUnreadable"/> tells a file that could not be read in the first load from one that
+    /// does not exist. The path is absolute.
     /// </summary>
-    private sealed record InputFile(string Path, FileStamp? Stamp, string? Text);
+    private sealed record InputFile(string Path, FileStamp? Stamp, string? Text, bool IsUnreadable = false);
 
     /// <summary>The paths are as written, and null when they are not set or when there is a problem.</summary>
     private sealed record SettingsInput(
@@ -73,9 +74,10 @@ internal sealed class ProjectInputs
 
     /// <summary>
     /// The Directory.App.Props.json that the compiler fills app.json in from, or null: the first one from the project
-    /// folder upward. The compiler gets this text and does not look for the file again.
+    /// folder upward. The compiler gets this text and does not look for the file again. Also null when that first one
+    /// could not be read in the first load: the compiler does not go on to the one above it either.
     /// </summary>
-    public (string Path, string Text)? Props => _props is null ? null : (_props.File.Path, _props.File.Text!);
+    public (string Path, string Text)? Props => _props?.File is { Text: { } text } file ? (file.Path, text) : null;
 
     /// <summary>Why .vscode/settings.json is ignored, or null.</summary>
     public string? SettingsProblem => _settings.Problem;
@@ -101,8 +103,9 @@ internal sealed class ProjectInputs
         InputFile? propsFile = null;
         for (var folder = projectPath; propsFile is null && !string.IsNullOrEmpty(folder); folder = Path.GetDirectoryName(folder))
         {
-            if (await AddAsync(Path.Combine(folder, PropsFileName)) is { Text: not null } found)
-                propsFile = found;
+            var file = await AddAsync(Path.Combine(folder, PropsFileName));
+            if (file.Text is not null || file.IsUnreadable)
+                propsFile = file;
         }
 
         var settingsFile = Find(files, ProjectAnalyzerResolver.GetVsCodeSettingsPath(projectPath))!;
@@ -119,10 +122,10 @@ internal sealed class ProjectInputs
         {
             var known = previous is null ? null : Find(previous._files, path);
             var stamp = FileStamp.OfExisting(path);
-            var file = known is not null && known.Stamp == stamp ? known
-                : stamp is null ? new InputFile(path, null, null)
+            var file = stamp is null ? new InputFile(path, null, null)
+                : known is not null && known.Stamp == stamp ? known
                 : await ProjectSession.TryReadAsync(path, ct) is { } text ? new InputFile(path, stamp, text)
-                : known ?? new InputFile(path, null, null);
+                : known ?? new InputFile(path, null, null, IsUnreadable: previous is null);
             files.Add(file);
             return file;
         }
@@ -189,8 +192,11 @@ internal sealed class ProjectInputs
     /// <summary>The compiler's own reader decides. It reports a file that it cannot use, and goes on without it.</summary>
     private static PropsInput ParseProps(InputFile file)
     {
+        if (file.Text is null)
+            return new PropsInput(file, "it cannot be read");
+
         var diagnostics = new List<Diagnostic>();
-        var props = ProjectManifestProps.ReadFromString(file.Path, file.Text!, diagnostics);
+        var props = ProjectManifestProps.ReadFromString(file.Path, file.Text, diagnostics);
         return new PropsInput(file, props is null ? string.Join("; ", diagnostics.Select(d => d.GetMessage())) : null);
     }
 
