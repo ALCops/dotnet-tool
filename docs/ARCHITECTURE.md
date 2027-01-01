@@ -233,7 +233,7 @@ Windows, Linux and macOS on x64 and arm64 are first-class ([D7](adr/0007-windows
 | Edit host transport | Named pipe | Unix socket, full path, at most 107 bytes | Unix socket, full path, at most 103 bytes |
 | File names | Case-insensitive | Case-sensitive | Case-insensitive by default |
 | Tool on PATH | `%USERPROFILE%\.dotnet\tools` | `~/.dotnet/tools`, which agents started outside a terminal may not have on PATH | As Linux |
-| CI | `windows-latest` | `ubuntu-latest`, plus the DevTools version matrix | `macos-latest` |
+| CI | `windows-latest`: the DevTools floor on pull requests, the floor and the version matrix in the weekly run | `ubuntu-latest`: the DevTools floor and the version matrix, on pull requests and in the weekly run | `macos-latest`: the DevTools floor on pull requests, the floor and the version matrix in the weekly run |
 
 The analyzer cache uses an exclusive file lock, which is `flock` on Linux and macOS: reliable on local disks, advisory on network mounts. The documentation shows the full tool path or `dnx` for agents whose PATH lacks `~/.dotnet/tools`.
 
