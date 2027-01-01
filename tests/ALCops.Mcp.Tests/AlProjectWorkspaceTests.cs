@@ -3,6 +3,7 @@ using ALCops.Mcp.Services;
 using ALCops.Mcp.Tests.Spikes;
 using Microsoft.Dynamics.Nav.CodeAnalysis;
 using Microsoft.Dynamics.Nav.CodeAnalysis.Diagnostics;
+using Microsoft.Dynamics.Nav.CodeAnalysis.Workspaces;
 using Xunit;
 using ProjectLoader = ALCops.Mcp.Services.ProjectLoader;
 
@@ -378,6 +379,77 @@ public sealed class AlProjectWorkspaceTests : IDisposable
 
         AssertReferences(consumer, projects: [dependency], symbols: ["Missing"]);
         Assert.Equal([new("", 0, 0, "error", "AL1022")], await DiagnosticsAsync(consumer));
+    }
+
+    /// <summary>
+    /// A call for the consumer can take a snapshot at any moment. With both references in it, the compiler converts
+    /// the dependency's source for the symbol reference, which can fail (AL1024). Many dependencies are replaced by
+    /// one synchronization here, so that a state in between would last long enough to be seen.
+    /// </summary>
+    [Fact]
+    public async Task TheSynchronization_ShowsNoSnapshotWithBothReferences()
+    {
+        var (consumer, lastDependency) = await LoadConsumerAndAddDependenciesAsync();
+        await consumer.GetCompilationAsync(_cts.Token);
+        var workspace = consumer.Workspace;
+        var watching = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var done = new CancellationTokenSource();
+        var watcher = Task.Factory.StartNew(
+            () =>
+            {
+                var snapshots = new List<Solution> { workspace.CurrentSolution };
+                watching.SetResult();
+                while (!done.IsCancellationRequested)
+                {
+                    var snapshot = workspace.CurrentSolution;
+                    if (snapshot != snapshots[^1])
+                        snapshots.Add(snapshot);
+                }
+
+                return snapshots;
+            },
+            CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        await watching.Task;
+
+        await LoadAsync(lastDependency);
+        await done.CancelAsync();
+
+        var states = (await watcher).Append(workspace.CurrentSolution)
+            .Select(solution => solution.GetProject(consumer.ProjectId)!)
+            .Select(project => (Projects: project.ProjectReferences.Count(), Symbols: project.SymbolReferences.Count))
+            .Distinct();
+        Assert.Equal([(0, ManyDependencies), (ManyDependencies, 0)], states);
+    }
+
+    /// <summary>A refresh does not wait for the load gate. What it changes during a synchronization must not get lost.</summary>
+    [Fact]
+    public async Task ARefreshDuringTheSynchronization_KeepsItsChanges()
+    {
+        var (consumer, lastDependency) = await LoadConsumerAndAddDependenciesAsync();
+        var workspace = consumer.Workspace;
+        var refreshing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var done = new CancellationTokenSource();
+        var refresh = Task.Run(async () =>
+        {
+            var added = new List<DocumentId>();
+            while (!done.IsCancellationRequested)
+            {
+                var document = ProjectLoader.CreateDocumentInfo(
+                    consumer.ProjectId, Path.Combine(consumer.ProjectPath, $"Added{added.Count}.al"), "");
+                await workspace.AddDocumentAsync(document);
+                added.Add(document.Id);
+                refreshing.TrySetResult();
+            }
+
+            return added;
+        });
+        await refreshing.Task;
+
+        await LoadAsync(lastDependency);
+        await done.CancelAsync();
+
+        Assert.Empty((await refresh).Except(consumer.GetProject().DocumentIds));
+        Assert.Equal(ManyDependencies, consumer.GetProject().ProjectReferences.Count());
     }
 
     // --- A package that uses a loaded project (F31) ----------------------------------------------
@@ -1033,6 +1105,33 @@ public sealed class AlProjectWorkspaceTests : IDisposable
         Assert.Contains(Path.Combine(refused.ProjectPath, "app.json"), refused.Message, StringComparison.Ordinal);
         Assert.Contains(
             "the server after changing the app.json of a loaded project", refused.Message, StringComparison.Ordinal);
+    }
+
+    private const int ManyDependencies = 30;
+
+    /// <summary>
+    /// A loaded consumer of <see cref="ManyDependencies"/> projects. All but the last are in the workspace without a
+    /// synchronization, so that the load of the last one, which the caller does, replaces all references at once.
+    /// </summary>
+    private async Task<(ProjectSession Consumer, string LastDependency)> LoadConsumerAndAddDependenciesAsync()
+    {
+        var dependencies = Enumerable.Range(1, ManyDependencies)
+            .Select(i => (Path: CopyFixture("Dependency"), Id: Guid.NewGuid().ToString(), Name: $"Dependency {i}"))
+            .ToList();
+        foreach (var (path, id, name) in dependencies)
+        {
+            TestAnalyzers.SetAppJson(path, "id", $"\"{id}\"");
+            TestAnalyzers.SetAppJson(path, "name", $"\"{name}\"");
+        }
+
+        var consumerPath = CopyFixture("DependencyConsumer");
+        TestAnalyzers.SetAppJson(
+            consumerPath, "dependencies", $"[{string.Join(", ", dependencies.Select(d => DependencyOn(d.Id, d.Name)))}]");
+        var consumer = await LoadAsync(consumerPath);
+        foreach (var (path, _, _) in dependencies[..^1])
+            await new ProjectLoader().LoadProjectAsync(consumer.Workspace, path, _cts.Token);
+
+        return (consumer, dependencies[^1].Path);
     }
 
     private static string DependencyOn(string id, string name, string version = "1.0.0.0") =>

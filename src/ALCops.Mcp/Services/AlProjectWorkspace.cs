@@ -20,6 +20,13 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
     private readonly SemaphoreSlim _symbolGate = new(1, 1);
 
     /// <summary>
+    /// Held by everything that changes the solution. <see cref="SynchronizeProjectReferences"/> replaces the whole
+    /// solution, and a change that it does not know about would get lost. The workspace has a lock of its own for the
+    /// other changes, but does not share it.
+    /// </summary>
+    private readonly Lock _solutionLock = new();
+
+    /// <summary>
     /// Per project what the compiler reported when it loaded the references, and which of that is about a dependency.
     /// Written inside <see cref="_symbolGate"/>.
     /// </summary>
@@ -90,49 +97,58 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
     /// </exception>
     public void AddProject(ProjectInfo projectInfo)
     {
-        ThrowIfConflicting(projectInfo);
-        OnProjectAdded(projectInfo);
+        lock (_solutionLock)
+        {
+            ThrowIfConflicting(projectInfo);
+            OnProjectAdded(projectInfo);
+        }
     }
 
     /// <summary>
     /// Replaces every symbol reference that a loaded project satisfies, by app ID and version, by a project
     /// reference, as Microsoft's hosts do (D29): the project then compiles against the source and no longer
     /// against a package. The compiler's workspace never does this itself, so it has to run after every add.
-    /// Does nothing when there is nothing to replace. One call at a time, as for <see cref="AddProject"/>; a
-    /// refresh may run meanwhile.
+    /// Does nothing when there is nothing to replace.
+    /// <para>
+    /// All references change in one step, so that no snapshot has a project reference next to the symbol reference
+    /// it replaces: the compiler then converts the dependency's source for the symbol reference, which can fail
+    /// (AL1024). <see cref="Workspace.TryApplyChanges"/> is not one step. It applies reference by reference, and every
+    /// one is visible to other calls.
+    /// </para>
     /// </summary>
     /// <exception cref="InvalidOperationException">The references would make a cycle. Nothing is changed.</exception>
     public void SynchronizeProjectReferences()
     {
-        var solution = CurrentSolution;
-        var replaced = (
-            from project in solution.Projects
-            from symbol in project.SymbolReferences
-            from target in solution.Projects
-            where target.Id != project.Id && IsSatisfiedBy(symbol, target)
-            select (Project: project, Symbol: symbol, Target: target)).ToList();
-
-        // app.json can declare a dependency twice.
-        var added = replaced
-            .Select(r => (r.Project, r.Target))
-            .Distinct()
-            .Where(r => r.Project.ProjectReferences.All(reference => reference.ProjectId != r.Target.Id))
-            .Select(r => (r.Project, r.Target, Reference: new ProjectReference(r.Target.Id, r.Target.FilePath!)))
-            .ToList();
-
-        // Looks for a cycle in the references together, before the first one is applied.
-        _ = added.Aggregate(solution, (fork, a) => fork.AddProjectReference(a.Project.Id, a.Reference));
-
-        // Not TryApplyChanges, for the same reason as in AddProject. The project references come first: a
-        // compilation in between has both references, and never none.
-        foreach (var (project, target, reference) in added)
+        List<(Project Project, Project Target)> added;
+        lock (_solutionLock)
         {
-            OnProjectReferenceAdded(project.Id, reference);
-            Console.Error.WriteLine($"{FolderOf(project)} now compiles against the source of {target.Name} in {FolderOf(target)}.");
+            var solution = CurrentSolution;
+            var replaced = (
+                from project in solution.Projects
+                from symbol in project.SymbolReferences
+                from target in solution.Projects
+                where target.Id != project.Id && IsSatisfiedBy(symbol, target)
+                select (Project: project, Symbol: symbol, Target: target)).ToList();
+            if (replaced.Count == 0)
+                return;
+
+            // app.json can declare a dependency twice.
+            added = [.. replaced
+                .Select(r => (r.Project, r.Target))
+                .Distinct()
+                .Where(r => r.Project.ProjectReferences.All(reference => reference.ProjectId != r.Target.Id))];
+
+            // Looks for a cycle in all references together.
+            var synchronized = added.Aggregate(solution, (fork, a) =>
+                fork.AddProjectReference(a.Project.Id, new ProjectReference(a.Target.Id, a.Target.FilePath!)));
+            synchronized = replaced.Aggregate(synchronized, (fork, r) => fork.RemoveSymbolReference(r.Project.Id, r.Symbol));
+
+            var current = SetCurrentSolution(synchronized);
+            _ = RaiseWorkspaceChangedEventAsync(WorkspaceChangeKind.SolutionChanged, solution, current);
         }
 
-        foreach (var (project, symbol, _) in replaced)
-            OnSymbolReferenceRemoved(project.Id, symbol);
+        foreach (var (project, target) in added)
+            Console.Error.WriteLine($"{FolderOf(project)} now compiles against the source of {target.Name} in {FolderOf(target)}.");
     }
 
     private static bool IsSatisfiedBy(SymbolReferenceSpecification symbol, Project project) =>
@@ -217,12 +233,25 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
             select project;
     }
 
-    public Task AddDocumentAsync(DocumentInfo info) => OnDocumentAdded(info);
+    // The solution has changed when these return; the task is about the workspace's event.
 
-    public Task RemoveDocumentAsync(DocumentId id) => OnDocumentRemoved(id);
+    public Task AddDocumentAsync(DocumentInfo info)
+    {
+        lock (_solutionLock)
+            return OnDocumentAdded(info);
+    }
 
-    public Task UpdateDocumentTextAsync(DocumentId id, SourceText text) =>
-        OnDocumentTextChanged(id, text, PreservationMode.PreserveValue);
+    public Task RemoveDocumentAsync(DocumentId id)
+    {
+        lock (_solutionLock)
+            return OnDocumentRemoved(id);
+    }
+
+    public Task UpdateDocumentTextAsync(DocumentId id, SourceText text)
+    {
+        lock (_solutionLock)
+            return OnDocumentTextChanged(id, text, PreservationMode.PreserveValue);
+    }
 
     /// <summary>
     /// The compilation of <paramref name="project"/>, with its symbol references loaded.
