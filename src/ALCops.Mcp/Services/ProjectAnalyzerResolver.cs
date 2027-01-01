@@ -73,7 +73,7 @@ public sealed class ProjectAnalyzerResolver
     /// conventional file names at project and repo root.
     /// </summary>
     public string? GetConfiguredRulesetPath(string projectPath)
-        => FindRulesetPath(projectPath);
+        => FindRulesetPath(projectPath, ReadFile);
 
     /// <summary>
     /// The project's <c>al.packageCachePath</c> entries exactly as written (string or array, the
@@ -92,48 +92,29 @@ public sealed class ProjectAnalyzerResolver
     public static IReadOnlyList<string>? GetConfiguredAssemblyProbingPaths(string projectPath)
         => ReadPathsFromSettings(projectPath, "al.assemblyProbingPaths");
 
-    /// <summary>
-    /// The files that the settings of a project are read from, as absolute paths, whether they exist or not: the
-    /// settings of VS Code and of AL-Go, and the ruleset when there is one. Not the rulesets that it includes, which
-    /// only <see cref="RulesetLoader"/> knows.
-    /// </summary>
-    internal static IReadOnlyList<string> GetConfigurationFiles(string projectPath)
+    internal static string GetVsCodeSettingsPath(string projectPath) => Path.Combine(projectPath, ".vscode", "settings.json");
+
+    /// <summary>The settings files of a project, whether they exist or not: those of VS Code and of AL-Go.</summary>
+    internal static IReadOnlyList<string> GetSettingsFiles(string projectPath)
     {
         string?[] files =
         [
-            Path.Combine(projectPath, ".vscode", "settings.json"),
+            GetVsCodeSettingsPath(projectPath),
             FindRepoRoot(projectPath) is { } repoRoot ? Path.Combine(repoRoot, ".AL-Go", "settings.json") : null,
             Path.Combine(projectPath, ".AL-Go", "settings.json"),
-            FindRulesetPath(projectPath),
         ];
         return [.. files.OfType<string>().Select(Path.GetFullPath).Distinct(ProjectScope.PathComparer)];
     }
 
     private static List<string>? ReadPathsFromSettings(string projectPath, string propertyName)
     {
-        var settingsPath = Path.Combine(projectPath, ".vscode", "settings.json");
+        var settingsPath = GetVsCodeSettingsPath(projectPath);
         if (!File.Exists(settingsPath))
             return null;
 
         try
         {
-            var json = File.ReadAllText(settingsPath);
-            using var doc = JsonDocument.Parse(json, JsonDocOptions);
-            if (!doc.RootElement.TryGetProperty(propertyName, out var element))
-                return null;
-
-            var paths = element.ValueKind switch
-            {
-                JsonValueKind.String => [element.GetString()!],
-                JsonValueKind.Array => element.EnumerateArray()
-                    .Where(e => e.ValueKind == JsonValueKind.String)
-                    .Select(e => e.GetString()!)
-                    .ToList(),
-                _ => new List<string>(),
-            };
-
-            paths.RemoveAll(string.IsNullOrWhiteSpace);
-            return paths.Count > 0 ? paths : null;
+            return ParsePaths(File.ReadAllText(settingsPath), propertyName);
         }
         catch (Exception ex)
         {
@@ -142,9 +123,33 @@ public sealed class ProjectAnalyzerResolver
         }
     }
 
+    /// <summary>A setting of .vscode/settings.json that is a path or an array of them, as written. Null when it has none.</summary>
+    /// <exception cref="JsonException">The text is not a JSON object.</exception>
+    internal static List<string>? ParsePaths(string settings, string propertyName)
+    {
+        using var doc = JsonDocument.Parse(settings, JsonDocOptions);
+        if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            throw new JsonException("It is not a JSON object.");
+        if (!doc.RootElement.TryGetProperty(propertyName, out var element))
+            return null;
+
+        var paths = element.ValueKind switch
+        {
+            JsonValueKind.String => [element.GetString()!],
+            JsonValueKind.Array => element.EnumerateArray()
+                .Where(e => e.ValueKind == JsonValueKind.String)
+                .Select(e => e.GetString()!)
+                .ToList(),
+            _ => new List<string>(),
+        };
+
+        paths.RemoveAll(string.IsNullOrWhiteSpace);
+        return paths.Count > 0 ? paths : null;
+    }
+
     private async Task<Dictionary<string, RuleAction>?> LoadRulesetAsync(string projectPath)
     {
-        var rulesetPath = FindRulesetPath(projectPath);
+        var rulesetPath = FindRulesetPath(projectPath, ReadFile);
         if (rulesetPath is null)
             return null;
 
@@ -162,14 +167,18 @@ public sealed class ProjectAnalyzerResolver
         }
     }
 
-    private static string? FindRulesetPath(string projectPath)
+    /// <summary>
+    /// The path of the ruleset. <paramref name="readFile"/> gives the text of a settings file, or null when there is
+    /// none.
+    /// </summary>
+    internal static string? FindRulesetPath(string projectPath, Func<string, string?> readFile)
     {
         // 1. Check al.ruleSetPath in .vscode/settings.json
-        var rulesetPath = ReadRulesetPathFromSettings(projectPath);
+        var rulesetPath = ReadRulesetPathFromSettings(projectPath, readFile);
 
         // 2. Fallback: check .AL-Go/settings.json rulesetFile
         if (rulesetPath is null)
-            rulesetPath = ReadRulesetPathFromAlGo(projectPath);
+            rulesetPath = ReadRulesetPathFromAlGo(projectPath, readFile);
 
         // 3. Fallback: check for common ruleset file names at project/repo level
         if (rulesetPath is null)
@@ -194,13 +203,12 @@ public sealed class ProjectAnalyzerResolver
         return rulesetPath;
     }
 
-    private static string? ReadRulesetPathFromSettings(string projectPath)
+    private static string? ReadRulesetPathFromSettings(string projectPath, Func<string, string?> readFile)
     {
-        var settingsPath = Path.Combine(projectPath, ".vscode", "settings.json");
-        return ReadJsonStringProperty(settingsPath, "al.ruleSetPath", projectPath);
+        return ReadJsonStringProperty(GetVsCodeSettingsPath(projectPath), "al.ruleSetPath", projectPath, readFile);
     }
 
-    private static string? ReadRulesetPathFromAlGo(string projectPath)
+    private static string? ReadRulesetPathFromAlGo(string projectPath, Func<string, string?> readFile)
     {
         // .AL-Go/settings.json is typically at the repo root, not the project subfolder
         var repoRoot = FindRepoRoot(projectPath);
@@ -209,7 +217,7 @@ public sealed class ProjectAnalyzerResolver
         {
             if (root is null) continue;
             var alGoPath = Path.Combine(root, ".AL-Go", "settings.json");
-            var rulesetFile = ReadJsonStringProperty(alGoPath, "rulesetFile", null);
+            var rulesetFile = ReadJsonStringProperty(alGoPath, "rulesetFile", null, readFile);
             if (rulesetFile is not null)
             {
                 // rulesetFile is relative to the repo root
@@ -248,14 +256,16 @@ public sealed class ProjectAnalyzerResolver
         return true;
     }
 
-    private static string? ReadJsonStringProperty(string filePath, string propertyName, string? resolveRelativeTo)
-    {
-        if (!File.Exists(filePath))
-            return null;
+    private static string? ReadFile(string path) => File.Exists(path) ? File.ReadAllText(path) : null;
 
+    private static string? ReadJsonStringProperty(
+        string filePath, string propertyName, string? resolveRelativeTo, Func<string, string?> readFile)
+    {
         try
         {
-            var json = File.ReadAllText(filePath);
+            if (readFile(filePath) is not { } json)
+                return null;
+
             using var doc = JsonDocument.Parse(json, JsonDocOptions);
             if (!doc.RootElement.TryGetProperty(propertyName, out var prop) || prop.ValueKind != JsonValueKind.String)
                 return null;

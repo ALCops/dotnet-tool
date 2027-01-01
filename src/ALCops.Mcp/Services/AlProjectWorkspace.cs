@@ -47,19 +47,21 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
 
     /// <summary>
     /// Describes the project at <paramref name="projectPath"/> (absolute) as <paramref name="appJson"/>, the
-    /// text of its app.json, declares it, without documents and without adding it. Every dependency is a symbol reference that is looked up
-    /// in <paramref name="packageCachePaths"/>. What the compiler has to say about app.json goes into
+    /// text of its app.json, declares it, without documents and without adding it. <paramref name="props"/> is the
+    /// Directory.App.Props.json that fills it in (<see cref="ProjectInputs.Props"/>). Every dependency is a symbol reference that
+    /// is looked up in <paramref name="packageCachePaths"/>. What the compiler has to say about app.json goes into
     /// <paramref name="diagnostics"/>.
     /// </summary>
     /// <exception cref="InvalidOperationException">The compiler cannot read app.json.</exception>
     public ProjectInfo CreateProject(
         string projectPath,
         string appJson,
+        (string Path, string Text)? props,
         IReadOnlyList<string> packageCachePaths,
         IReadOnlyList<string> assemblyProbingPaths,
         List<Diagnostic> diagnostics)
     {
-        var manifest = ReadManifest(projectPath, appJson, diagnostics);
+        var manifest = ReadManifest(projectPath, appJson, props, diagnostics);
 
         return CreateProjectInfo(
             projectPath,
@@ -74,15 +76,16 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
     }
 
     /// <summary>
-    /// What <see cref="FileBasedWorkspace.LoadProjectManifest"/> does, on a text instead of the file. That
-    /// helper reads app.json itself, and never returns when a save has truncated it since the caller
-    /// checked it.
+    /// What <see cref="FileBasedWorkspace.LoadProjectManifest"/> does, on texts instead of the files. That
+    /// helper reads app.json and its props file itself. It never returns when a save has truncated app.json since the
+    /// caller checked it, and goes on without the variables when that happens to the other.
     /// </summary>
-    private static ProjectManifest ReadManifest(string projectPath, string appJson, List<Diagnostic> diagnostics)
+    private static ProjectManifest ReadManifest(
+        string projectPath, string appJson, (string Path, string Text)? props, List<Diagnostic> diagnostics)
     {
         var appJsonPath = Path.Combine(projectPath, "app.json");
-        var props = ProjectManifestProps.LoadFromFile(projectPath, diagnostics);
-        var manifest = ProjectManifest.ReadFromString(appJsonPath, appJson, props, diagnostics)
+        var manifestProps = props is { } file ? ProjectManifestProps.ReadFromString(file.Path, file.Text, diagnostics) : null;
+        var manifest = ProjectManifest.ReadFromString(appJsonPath, appJson, manifestProps, diagnostics)
             ?? throw new InvalidOperationException(
                 $"The compiler cannot read {appJsonPath}: " +
                 string.Join("; ", diagnostics.Select(d => d.GetMessage())));
@@ -386,7 +389,9 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
     /// at one project's package cache at a time. Two projects that load at the same moment can therefore
     /// look in each other's cache, and a package missed that way stays missing. So the load happens here,
     /// one project at a time; later compilations of the project reuse what it found. The lookup loads the
-    /// references of the loaded projects it depends on as well.
+    /// references of the loaded projects it depends on as well. <paramref name="project"/> can be from before a reload:
+    /// the loader takes the package caches from the current solution and not from the snapshot, so that the old ones are
+    /// not read again.
     /// </para>
     /// <para>
     /// The first compilation of a project logs the dependencies that could not be loaded, for that project and for

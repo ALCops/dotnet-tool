@@ -492,7 +492,7 @@ public sealed class LateAddedProjectSpikeTests : IDisposable
     private ProjectInfo CreateInfo(string folder)
     {
         var info = _workspace.CreateProject(
-            folder, File.ReadAllText(Path.Combine(folder, "app.json")), [PackageCache(folder)], [], []);
+            folder, File.ReadAllText(Path.Combine(folder, "app.json")), null, [PackageCache(folder)], [], []);
         return info.WithDocuments(ProjectLoader.EnumerateAlFiles(folder)
             .Select(file => ProjectLoader.CreateDocumentInfo(info.Id, file, File.ReadAllText(file))));
     }

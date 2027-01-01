@@ -149,7 +149,7 @@ public sealed class AlProjectWorkspaceTests : IDisposable
         using var workspace = new AlProjectWorkspace();
         var diagnostics = new List<Diagnostic>();
 
-        var info = await Task.Run(() => workspace.CreateProject(project, checkedText, [], [], diagnostics))
+        var info = await Task.Run(() => workspace.CreateProject(project, checkedText, null, [], [], diagnostics))
             .WaitAsync(TimeSpan.FromSeconds(30));
 
         Assert.Equal("AppJsonOptions", info.AssemblyName);
@@ -162,19 +162,20 @@ public sealed class AlProjectWorkspaceTests : IDisposable
     /// Directory.App.Props.json in a folder above, and it validates the values.
     /// </summary>
     [Fact]
-    public void TheManifest_UsesDirectoryPropsAndIsValidated()
+    public async Task TheManifest_UsesDirectoryPropsAndIsValidated()
     {
         var project = CopyFixture("AppJsonOptionsProject");
-        File.WriteAllText(
+        await File.WriteAllTextAsync(
             Path.Combine(Path.GetDirectoryName(project)!, "Directory.App.Props.json"),
-            """{ "variables": { "AppName": "From Props" } }""");
+            """{ "variables": { "AppName": "From Props" } }""", _cts.Token);
         TestAnalyzers.SetAppJson(project, "name", "\"$(AppName)\"");
         TestAnalyzers.SetAppJson(project, "publisher", "\" ALCops\"");
         using var workspace = new AlProjectWorkspace();
         var diagnostics = new List<Diagnostic>();
 
+        var inputs = await ProjectInputs.ReadAsync(project, previous: null, _cts.Token);
         var info = workspace.CreateProject(
-            project, File.ReadAllText(Path.Combine(project, "app.json")), [], [], diagnostics);
+            project, await File.ReadAllTextAsync(Path.Combine(project, "app.json"), _cts.Token), inputs.Props, [], [], diagnostics);
 
         Assert.Equal("From Props", info.AssemblyName);
         Assert.Contains("publisher", Assert.Single(diagnostics).GetMessage(), StringComparison.Ordinal);

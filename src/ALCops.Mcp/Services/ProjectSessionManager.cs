@@ -19,6 +19,10 @@ public sealed class ProjectSessionManager : IDisposable
     /// disposed: it holds no wait handle, and a load may still be in it.
     /// </summary>
     private readonly SemaphoreSlim _loadGate = new(1, 1);
+
+    /// <summary>Why the last reload of a project failed, as it was logged. Read and written inside the load gate.</summary>
+    private Dictionary<ProjectSession, string> _reloadFailures = [];
+
     private volatile bool _disposed;
 
     /// <summary>How long <see cref="Dispose"/> waits for the loads and refreshes that are still running, together.</summary>
@@ -76,7 +80,8 @@ public sealed class ProjectSessionManager : IDisposable
 
     /// <summary>
     /// Reloads what has to be. Only a failure for <paramref name="askedPath"/> is the caller's; another project stays
-    /// as it was loaded until its files are right.
+    /// as it was loaded until its files are right. A failure is logged when it is new: a folder that was moved away fails
+    /// in every call.
     /// </summary>
     private async Task ReloadChangedProjectsAsync(string askedPath, CancellationToken ct)
     {
@@ -112,21 +117,20 @@ public sealed class ProjectSessionManager : IDisposable
                 pending = [.. failures.Select(failure => failure.Session)];
             }
             while (reloaded && pending.Count > 0);
+
+            var logged = _reloadFailures;
+            _reloadFailures = failures.ToDictionary(
+                failure => failure.Session, failure => $"{failure.Error.GetType().Name}: {failure.Error.Message}");
+            foreach (var (session, reason) in _reloadFailures.Except(logged))
+                Console.Error.WriteLine($"Warning: could not reload {session.ProjectPath}, which stays as it was loaded ({reason}).");
         }
         finally
         {
             _loadGate.Release();
         }
 
-        foreach (var (session, error) in failures)
-        {
-            if (ProjectScope.PathComparer.Equals(session.ProjectPath, askedPath))
-                ExceptionDispatchInfo.Throw(error);
-
-            Console.Error.WriteLine(
-                $"Warning: could not reload {session.ProjectPath}, which stays as it was loaded " +
-                $"({error.GetType().Name}: {error.Message}).");
-        }
+        if (failures.FirstOrDefault(failure => ProjectScope.PathComparer.Equals(failure.Session.ProjectPath, askedPath)).Error is { } error)
+            ExceptionDispatchInfo.Throw(error);
     }
 
     private async Task<bool> AnyInputsDifferAsync(CancellationToken ct)

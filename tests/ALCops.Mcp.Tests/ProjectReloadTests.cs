@@ -160,6 +160,80 @@ public sealed class ProjectReloadTests : IDisposable
         Assert.Empty(await DiagnosticsAsync(session));
     }
 
+    // --- Directory.App.Props.json ------------------------------------------------------------------
+
+    /// <summary>The compiler fills its variables in app.json. It uses the first one from the project folder upward.</summary>
+    [Fact]
+    public async Task AChangedPropsFile_AppliesToTheNextCall()
+    {
+        var project = CopyFixture("AppJsonOptionsProject");
+        var above = Path.Combine(Path.GetDirectoryName(project)!, PropsFile);
+        TestAnalyzers.SetAppJson(project, "version", "\"$(AppVersion)\"");
+        await WritePropsAsync(above, "1.0.0.0");
+        var session = await LoadAsync(project);
+        Assert.Equal("1.0.0.0", VersionOf(session));
+
+        await WritePropsAsync(above, "1.10.0.0");
+        await LoadAsync(project);
+        Assert.Equal("1.10.0.0", VersionOf(session));
+
+        await WritePropsAsync(Path.Combine(project, PropsFile), "2.0.0.0");
+        await LoadAsync(project);
+        Assert.Equal("2.0.0.0", VersionOf(session));
+
+        File.Delete(Path.Combine(project, PropsFile));
+        await LoadAsync(project);
+        Assert.Equal("1.10.0.0", VersionOf(session));
+    }
+
+    /// <summary>The compiler reports such a file and goes on without the variables.</summary>
+    [Theory]
+    [InlineData("{ \"variables\": { \"AppVersion\": ")]
+    [InlineData("{ \"variables\": [] }")]
+    public async Task AnUnusablePropsFile_FailsTheCallAndTheProjectRecovers(string content)
+    {
+        var project = CopyFixture("AppJsonOptionsProject");
+        var props = Path.Combine(Path.GetDirectoryName(project)!, PropsFile);
+        TestAnalyzers.SetAppJson(project, "version", "\"$(AppVersion)\"");
+        await WritePropsAsync(props, "1.0.0.0");
+        var session = await LoadAsync(project);
+        var solution = session.Workspace.CurrentSolution;
+        await File.WriteAllTextAsync(props, content, _cts.Token);
+
+        for (var call = 0; call < 2; call++)
+        {
+            var failure = await Assert.ThrowsAsync<JsonException>(() => LoadAsync(project));
+            Assert.Contains(props, failure.Message, StringComparison.Ordinal);
+        }
+
+        Assert.Same(solution, session.Workspace.CurrentSolution);
+        await WritePropsAsync(props, "1.10.0.0");
+        await LoadAsync(project);
+        Assert.Equal("1.10.0.0", VersionOf(session));
+    }
+
+    /// <summary>Also when it is a new one, which must not make the one above disappear.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ALockedPropsFile_LeavesTheProjectUntilTheLockIsGone(bool isNew)
+    {
+        var project = CopyFixture("AppJsonOptionsProject");
+        var above = Path.Combine(Path.GetDirectoryName(project)!, PropsFile);
+        TestAnalyzers.SetAppJson(project, "version", "\"$(AppVersion)\"");
+        await WritePropsAsync(above, "1.0.0.0");
+        var session = await LoadAsync(project);
+        var solution = session.Workspace.CurrentSolution;
+        var changed = isNew ? Path.Combine(project, PropsFile) : above;
+        await WritePropsAsync(changed, "1.10.0.0");
+
+        using (Lock(changed))
+            Assert.Same(solution, (await LoadAsync(project)).Workspace.CurrentSolution);
+
+        await LoadAsync(project);
+        Assert.Equal("1.10.0.0", VersionOf(session));
+    }
+
     // --- The references between loaded projects --------------------------------------------------
 
     /// <summary>
@@ -446,6 +520,59 @@ public sealed class ProjectReloadTests : IDisposable
         Assert.Equal(RuleAction.None, rules[PageRule]);
         Assert.Equal(RuleAction.Warning, rules["LC0001"]);
         Assert.Same(rules, await loader.LoadAsync(ruleset));
+    }
+
+    /// <summary>
+    /// The project was loaded with the package cache that the settings name. Without them it would be reloaded with
+    /// <c>.alpackages</c>, and the call would work without the symbols.
+    /// </summary>
+    [Theory]
+    [InlineData("{ \"al.packageCachePath\": ")]
+    [InlineData("")]
+    [InlineData("[]")]
+    public async Task UnusableSettings_FailTheCallAndTheProjectRecovers(string content)
+    {
+        var (session, settings) = await LoadWithSharedPackageCacheAsync();
+        var solution = session.Workspace.CurrentSolution;
+        var original = await File.ReadAllTextAsync(settings, _cts.Token);
+        await File.WriteAllTextAsync(settings, content, _cts.Token);
+
+        for (var call = 0; call < 2; call++)
+        {
+            var failure = await Assert.ThrowsAsync<JsonException>(() => LoadAsync(session.ProjectPath));
+            Assert.Contains(settings, failure.Message, StringComparison.Ordinal);
+        }
+
+        Assert.Same(solution, session.Workspace.CurrentSolution);
+        await File.WriteAllTextAsync(settings, original, _cts.Token);
+        Assert.Same(solution, (await LoadAsync(session.ProjectPath)).Workspace.CurrentSolution);
+    }
+
+    /// <summary>The settings name the package cache and the ruleset. Both are still the ones from before.</summary>
+    [Fact]
+    public async Task LockedSettings_AreNoChangeOfThePackageCacheOrTheRuleset()
+    {
+        var (session, settings) = await LoadWithSharedPackageCacheAsync();
+        var solution = session.Workspace.CurrentSolution;
+
+        using (Lock(settings))
+            Assert.Same(solution, (await LoadAsync(session.ProjectPath)).Workspace.CurrentSolution);
+    }
+
+    /// <summary>Then the project was loaded without them, as in VS Code, and nothing gets lost in a reload.</summary>
+    [Fact]
+    public async Task SettingsThatWereNeverUsable_DoNotKeepTheProjectFromFollowingAppJson()
+    {
+        var project = CopyFixture("AppJsonOptionsProject");
+        var settings = Path.Combine(Directory.CreateDirectory(Path.Combine(project, ".vscode")).FullName, "settings.json");
+        await File.WriteAllTextAsync(settings, "{ \"al.packageCachePath\": ", _cts.Token);
+        var session = await LoadAsync(project);
+
+        TestAnalyzers.SetAppJson(project, "name", "\"Renamed\"");
+        await File.WriteAllTextAsync(settings, "{ \"al.packageCachePath\": [", _cts.Token);
+
+        await LoadAsync(project);
+        Assert.Equal("Renamed", session.GetProject().Name);
     }
 
     [AlCompilerFact]
@@ -736,6 +863,39 @@ public sealed class ProjectReloadTests : IDisposable
             $"Reloaded {project}: changed app.json, {Path.Combine(".vscode", "settings.json")}, package cache.", line);
     }
 
+    /// <summary>The failures do not end by themselves, and every call for another project meets them again.</summary>
+    [AlMcpFact]
+    public async Task BuiltTool_LogsALastingFailureOnce()
+    {
+        var project = CopyFixture("FixAllProject", withAnalyzers: true);
+        var (moved, broken) = (CopyFixture("MinimalProject"), CopyFixture("AppJsonOptionsProject"));
+        var settings = Path.Combine(Directory.CreateDirectory(Path.Combine(broken, ".vscode")).FullName, "settings.json");
+        await File.WriteAllTextAsync(settings, "{ \"al.packageCachePath\": ", _cts.Token);
+        (string, object) Request(string folder, string file) => ("tools/call", new
+        {
+            name = "get_fixes",
+            arguments = new { projectPath = folder, filePath = Path.Combine(folder, file), diagnosticId = PageRule, line = 11, column = 17 },
+        });
+        var first = Path.GetFileName(ProjectLoader.EnumerateAlFiles(moved)[0]);
+
+        var run = await BuiltTool.RunAsync(
+            AlMcpFixture.BcToolsPath!,
+            [
+                Request(moved, first), Request(broken, "Features.al"),
+                Request(project, "PageA.al"), Request(project, "PageA.al"), Request(project, "PageA.al"),
+            ],
+            beforeRequest: number =>
+            {
+                if (number == 4)
+                    Directory.Delete(moved, recursive: true);
+            });
+
+        var lines = run.StandardError.Split('\n', StringSplitOptions.TrimEntries);
+        Assert.Single(lines, line => line.StartsWith($"Warning: could not reload {moved}", StringComparison.Ordinal));
+        Assert.Single(lines, line =>
+            line.Contains(settings, StringComparison.Ordinal) && line.Contains("al.packageCachePath", StringComparison.Ordinal));
+    }
+
     // --- Plumbing --------------------------------------------------------------------------------
 
     private static readonly ReportedDiagnostic ObsoleteCall = new("SuppressWarnings.al", 7, 26, "warning", "AL0432");
@@ -748,7 +908,26 @@ public sealed class ProjectReloadTests : IDisposable
         new("ConsumerTableExt.al", 1, 51, "error", "AL0247"),
     ];
 
+    private const string PropsFile = "Directory.App.Props.json";
+
+    private Task WritePropsAsync(string file, string version) =>
+        File.WriteAllTextAsync(file, $$"""{ "variables": { "AppVersion": "{{version}}" } }""", _cts.Token);
+
+    private static string VersionOf(ProjectSession session) => session.GetProject().ProjectDefinition!.Version.ToString();
+
     private static FileStream Lock(string file) => new(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+
+    /// <summary>A project whose settings name its package cache, with a package in it, and its ruleset.</summary>
+    private async Task<(ProjectSession Session, string Settings)> LoadWithSharedPackageCacheAsync()
+    {
+        var project = CopyFixture("AppJsonOptionsProject");
+        var shared = Directory.CreateDirectory(Path.Combine(_root, "shared")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(shared, "some.app"), "", _cts.Token);
+        await File.WriteAllTextAsync(Path.Combine(project, "named.json"), "{ \"name\": \"Test\" }", _cts.Token);
+        SetSetting(project, "al.packageCachePath", shared);
+        SetSetting(project, "al.ruleSetPath", "./named.json");
+        return (await LoadAsync(project), Path.Combine(project, ".vscode", "settings.json"));
+    }
 
     private Task<ProjectSession> LoadAsync(string project) => _sessions.GetOrLoadProjectAsync(project, _cts.Token);
 

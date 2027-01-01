@@ -103,7 +103,7 @@ public sealed class ProjectLoader
         if (alFiles.Length == 0)
             throw new InvalidOperationException($"No .al files found in {projectPath}");
 
-        var projectInfo = await DescribeProjectAsync(workspace, projectPath, ct);
+        var projectInfo = await DescribeProjectAsync(workspace, projectPath, inputs, ct);
         var documents = ImmutableDictionary.CreateBuilder<string, TrackedDocument>(StringComparer.OrdinalIgnoreCase);
         var documentInfos = new List<DocumentInfo>();
 
@@ -139,7 +139,8 @@ public sealed class ProjectLoader
         var changes = inputs.ChangesSince(session.Inputs);
         if (changes.Count > 0)
         {
-            var projectInfo = await DescribeProjectAsync(session.Workspace, session.ProjectPath, ct);
+            inputs.ThrowIfBrokenSince(session.Inputs);
+            var projectInfo = await DescribeProjectAsync(session.Workspace, session.ProjectPath, inputs, ct);
             await session.Workspace.ReloadProjectAsync(
                 session.ProjectId, projectInfo, inputs.PackagesChangedSince(session.Inputs), ct);
             Console.Error.WriteLine($"Reloaded {session.ProjectPath}: changed {string.Join(", ", changes)}.");
@@ -151,14 +152,22 @@ public sealed class ProjectLoader
 
     /// <summary>The project as app.json and the config declare it, without documents and without adding it.</summary>
     private static async Task<ProjectInfo> DescribeProjectAsync(
-        AlProjectWorkspace workspace, string projectPath, CancellationToken ct)
+        AlProjectWorkspace workspace, string projectPath, ProjectInputs inputs, CancellationToken ct)
     {
         var appJsonPath = Path.Combine(projectPath, "app.json");
         var appJson = await ReadAppJsonAsync(appJsonPath, ct);
 
+        if (inputs.SettingsProblem is { } problem)
+        {
+            Console.Error.WriteLine(
+                $"Warning: Failed to read al.packageCachePath and al.assemblyProbingPaths from " +
+                $"{ProjectAnalyzerResolver.GetVsCodeSettingsPath(projectPath)}: {problem}");
+        }
+
         var diagnostics = new List<Diagnostic>();
         var projectInfo = workspace.CreateProject(
-            projectPath, appJson, FindPackageCachePaths(projectPath), FindAssemblyProbingPaths(projectPath), diagnostics);
+            projectPath, appJson, inputs.Props, FindPackageCachePaths(projectPath, inputs.PackageCachePaths),
+            inputs.AssemblyProbingPaths, diagnostics);
 
         foreach (var diagnostic in diagnostics.Where(d => d.Severity >= DiagnosticSeverity.Warning))
             Console.Error.WriteLine($"Warning: {appJsonPath}: {diagnostic.Id}: {diagnostic.GetMessage()}");
@@ -185,18 +194,9 @@ public sealed class ProjectLoader
         }
     }
 
-    /// <summary>
-    /// The package cache folders, which need not exist. Honours al.packageCachePath like the AL extension does
-    /// (multi-app repos routinely point every project at one shared cache), falling back to the
-    /// conventional .alpackages.
-    /// </summary>
-    internal static List<string> GetPackageCachePaths(string projectPath) =>
-        ToAbsolutePaths(projectPath, ProjectAnalyzerResolver.GetConfiguredPackageCachePaths(projectPath) ?? [".alpackages"]);
-
-    /// <summary>The folders of <see cref="GetPackageCachePaths"/> that exist.</summary>
-    private static List<string> FindPackageCachePaths(string projectPath)
+    /// <summary>The folders of <see cref="ProjectInputs.PackageCachePaths"/> that exist.</summary>
+    private static List<string> FindPackageCachePaths(string projectPath, IReadOnlyList<string> candidates)
     {
-        var candidates = GetPackageCachePaths(projectPath);
         var packagePaths = candidates.Where(Directory.Exists).ToList();
 
         if (packagePaths.Count == 0)
@@ -210,19 +210,4 @@ public sealed class ProjectLoader
 
         return packagePaths;
     }
-
-    /// <summary>
-    /// The folders with .NET assemblies for the project's <c>dotnet</c> declarations. None when
-    /// al.assemblyProbingPaths is not set, as for <c>al compile</c> without the option. The compiler
-    /// skips a folder that does not exist.
-    /// </summary>
-    private static List<string> FindAssemblyProbingPaths(string projectPath) =>
-        ToAbsolutePaths(projectPath, ProjectAnalyzerResolver.GetConfiguredAssemblyProbingPaths(projectPath) ?? []);
-
-    /// <summary>Absolute and without duplicates; a relative entry is relative to the project folder.</summary>
-    private static List<string> ToAbsolutePaths(string projectPath, IEnumerable<string> paths) =>
-        paths
-            .Select(p => Path.GetFullPath(p, projectPath))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
 }
