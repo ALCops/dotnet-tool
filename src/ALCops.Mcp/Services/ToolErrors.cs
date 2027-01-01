@@ -17,7 +17,7 @@ internal static class ToolErrors
 
     /// <summary>
     /// Nothing matched; <paramref name="reason"/> is written by name. <paramref name="detail"/> names the
-    /// dependencies that could not be loaded (<see cref="DependencyLoadFailures.DescribeAsync"/>).
+    /// dependencies that could not be loaded (<see cref="DependencyLoadFailures.DescribeAsync(ProjectSession, FixNotFoundReason, CancellationToken)"/>).
     /// </summary>
     internal static CallToolResult NotFound(
         FixNotFoundReason reason,

@@ -16,6 +16,7 @@ namespace ALCops.Mcp.Tests;
 /// <summary>
 /// A dependency whose package the compiler cannot load (issue #131): the fix tools' <c>NotFound</c> names it in
 /// <c>detail</c>, because "nothing found" is then not the same as "nothing to fix", and the log names it once per load.
+/// For the same reason <c>apply_fix_all</c> without occurrences names it in <c>warning</c> (issue #135).
 /// </summary>
 public sealed class DependencyLoadFailureTests : IDisposable
 {
@@ -23,6 +24,12 @@ public sealed class DependencyLoadFailureTests : IDisposable
 
     /// <summary>PC0037 is reported here, on a field of the dependency, when the dependency loads.</summary>
     private const string UseValidate = "PC0037";
+
+    /// <summary>A rule about pages, which the fixture does not have.</summary>
+    private const string NoOccurrences = "LC0020";
+
+    /// <summary>How the warning of <c>apply_fix_all</c> starts, before the line per failure.</summary>
+    private const string IncompleteCompilation = "Packages of dependencies could not be loaded";
 
     private readonly string _root = Path.Combine(Path.GetTempPath(), $"alcops-load-failure-test-{Guid.NewGuid():N}");
     private readonly ProjectSessionManager _sessions = new(new ProjectLoader());
@@ -209,6 +216,77 @@ public sealed class DependencyLoadFailureTests : IDisposable
         AssertNamesTheDependency(DetailLines(result, "NoFixForEquivalenceKey"));
     }
 
+    // --- The warning of apply_fix_all without occurrences ----------------------------------------
+
+    /// <summary>
+    /// The only occurrence is on a field of the dependency, so the compiler misses it without the package's symbols.
+    /// Issue #135: the answer said "No occurrences" and nothing else.
+    /// </summary>
+    [AlCompilerFact]
+    public async Task ApplyFixAll_DamagedPackageHidesTheOccurrence_WarnsAboutThePackage()
+    {
+        var project = CopyFixture("DependencyConsumer");
+        KeepOnlyTheAssignmentToTheDependency(project);
+        var intact = Path.Combine(CreateFolder("intact"), "DependencyConsumer");
+        TestAnalyzers.CopyDirectory(project, intact);
+        await BuildPackageAsync("Dependency", Path.Combine(CreatePackageCache(intact), PackageName));
+        await StandardOutputGuardTests.DamageSymbolsAsync(
+            await BuildPackageAsync("Dependency", Path.Combine(CreatePackageCache(project), PackageName)));
+
+        // The control: there is an occurrence, and the intact package shows it. It has a workspace of its own,
+        // because the projects in one workspace share the packages that were loaded (#123).
+        using var otherSessions = new ProjectSessionManager(new ProjectLoader());
+        var found = ToolResultAssert.Ok(await ApplyFixAllAsync(intact, UseValidate, dryRun: true, sessions: otherSessions));
+        Assert.Equal(1, found.GetProperty("diagnosticsFound").GetInt32());
+        Assert.Equal(JsonValueKind.Null, found.GetProperty("warning").ValueKind);
+
+        var warning = WarningLines(await ApplyFixAllAsync(project, UseValidate));
+
+        Assert.Equal(2, warning.Length);
+        Assert.StartsWith(IncompleteCompilation, warning[0], StringComparison.Ordinal);
+        Assert.StartsWith("AL1023: ", warning[1], StringComparison.Ordinal);
+        Assert.Contains(PackageName, warning[1], StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ApplyFixAll_EmptyPackageFileAndNoOccurrences_WarnsAboutTheDependency(bool dryRun)
+    {
+        var project = CreateProjectWithEmptyPackageFile();
+
+        var warning = WarningLines(await ApplyFixAllAsync(project, NoOccurrences, dryRun: dryRun));
+
+        Assert.StartsWith(IncompleteCompilation, warning[0], StringComparison.Ordinal);
+        AssertNamesTheDependency(warning[1..]);
+    }
+
+    [Fact]
+    public async Task ApplyFixAll_NoOccurrencesAndIgnoredFilePath_HasBothWarnings()
+    {
+        var project = CreateProjectWithEmptyPackageFile();
+
+        var warning = WarningLines(await ApplyFixAllAsync(
+            project, NoOccurrences, filePath: Path.Combine(project, "ConsumerMgt.al")));
+
+        Assert.Equal(3, warning.Length);
+        Assert.StartsWith("filePath is ignored when scope='project'", warning[0], StringComparison.Ordinal);
+        Assert.StartsWith(IncompleteCompilation, warning[1], StringComparison.Ordinal);
+        AssertNamesTheDependency(warning[2..]);
+    }
+
+    /// <summary>The control for the tests above: nothing is missing, so there is nothing to warn about.</summary>
+    [AlCompilerFact]
+    public async Task ApplyFixAll_IntactPackageAndNoOccurrences_HasNoWarning()
+    {
+        var project = CopyFixture("DependencyConsumer");
+        await BuildPackageAsync("Dependency", Path.Combine(CreatePackageCache(project), PackageName));
+
+        Assert.Null(NoOccurrencesWarning(await ApplyFixAllAsync(project, NoOccurrences)));
+    }
+
+    // --- Which failures are listed ---------------------------------------------------------------
+
     /// <summary>The compiler reports a missing package cache once per dependency, without naming one.</summary>
     [Fact]
     public async Task Detail_ListsTheSameFailureOnce()
@@ -375,6 +453,29 @@ public sealed class DependencyLoadFailureTests : IDisposable
         Assert.Contains("'Dependency'", line, StringComparison.Ordinal);
     }
 
+    /// <summary>Asserts that the result is the success for zero occurrences, and returns its <c>warning</c>.</summary>
+    private static string? NoOccurrencesWarning(CallToolResult result)
+    {
+        var root = ToolResultAssert.Ok(result);
+        Assert.False(root.GetProperty("applied").GetBoolean());
+        Assert.Equal(0, root.GetProperty("diagnosticsFound").GetInt32());
+        return root.GetProperty("warning").GetString();
+    }
+
+    private static string[] WarningLines(CallToolResult result)
+    {
+        var warning = NoOccurrencesWarning(result);
+        Assert.True(warning is not null, $"No warning: {ToolResultAssert.Text(result)}");
+        return warning.Split('\n');
+    }
+
+    private async Task<CallToolResult> ApplyFixAllAsync(
+        string project, string diagnosticId, string? filePath = null, bool dryRun = false,
+        ProjectSessionManager? sessions = null) =>
+        await ApplyFixAllTool.ApplyFixAll(
+            sessions ?? _sessions, new CodeFixRunner(), TestAnalyzers.CreateAnalyzerResolver().Resolver, new GuardedFileWriter(),
+            project, diagnosticId, filePath: filePath, dryRun: dryRun, cancellationToken: _cts.Token);
+
     private async Task<CallToolResult> GetFixesAsync(string project, string file, string diagnosticId, int line, int column) =>
         await GetFixesTool.GetFixes(
             _sessions, new CodeFixRunner(), TestAnalyzers.CreateAnalyzerResolver().Resolver,
@@ -411,6 +512,20 @@ public sealed class DependencyLoadFailureTests : IDisposable
         TestAnalyzers.WriteAnalyzerSettings(destination);
         return destination;
     }
+
+    private static void KeepOnlyTheAssignmentToTheDependency(string project) =>
+        File.WriteAllText(Path.Combine(project, "ConsumerMgt.al"), """
+            codeunit 50101 "Consumer Mgt."
+            {
+                procedure AssignFieldOfDependency()
+                var
+                    DependencyTable: Record "Dependency Table";
+                    DependencyMgt: Codeunit "Dependency Mgt.";
+                begin
+                    DependencyTable.Description := DependencyMgt.GetDescription();
+                end;
+            }
+            """);
 
     private static string CreatePackageCache(string project) =>
         Directory.CreateDirectory(Path.Combine(project, ".alpackages")).FullName;

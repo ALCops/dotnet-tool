@@ -105,6 +105,14 @@ public sealed class ApplyFixAllTool
             switch (result.Status)
             {
                 case FixAllStatus.NoDiagnosticsFound:
+                    // Without the symbols of a dependency, "no occurrences" does not mean that the code is clean.
+                    if (await DependencyLoadFailures.DescribeAsync(session, cancellationToken) is { } loadFailures)
+                    {
+                        var incomplete = "Packages of dependencies could not be loaded, so the compilation is incomplete and " +
+                            $"occurrences of {diagnosticId} can be missing; fix the package cache and restart the server.\n{loadFailures}";
+                        warning = warning is null ? incomplete : $"{warning}\n{incomplete}";
+                    }
+
                     return ToolResults.Ok(new
                     {
                         applied = false,

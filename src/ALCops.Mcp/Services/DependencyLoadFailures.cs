@@ -34,7 +34,7 @@ internal static class DependencyLoadFailures
         "AL1054", // The package's symbols are not valid.
     };
 
-    /// <summary>The most failures <see cref="DescribeAsync"/> lists.</summary>
+    /// <summary>The most failures <see cref="DescribeAsync(ProjectSession, CancellationToken)"/> lists.</summary>
     private const int MaxListed = 5;
 
     /// <summary>
@@ -82,10 +82,10 @@ internal static class DependencyLoadFailures
     }
 
     /// <summary>
-    /// The <c>detail</c> of a <c>NotFound</c> error: one line per failure, and how many more there are. Null without a
-    /// failure, and for a <paramref name="reason"/> that missing symbols cannot explain: no fix provider, no analyzer,
-    /// a file outside the project or a suppressed rule. Most of those are found before any compilation, and asking for
-    /// one here would load the project's symbols only for this.
+    /// The <c>detail</c> of a <c>NotFound</c> error: the lines of <see cref="DescribeAsync(ProjectSession, CancellationToken)"/>.
+    /// Null without a failure, and for a <paramref name="reason"/> that missing symbols cannot explain: no fix
+    /// provider, no analyzer, a file outside the project or a suppressed rule. Most of those are found before any
+    /// compilation, and asking for one here would load the project's symbols only for this.
     /// </summary>
     public static async Task<string?> DescribeAsync(ProjectSession session, FixNotFoundReason reason, CancellationToken ct)
     {
@@ -95,6 +95,15 @@ internal static class DependencyLoadFailures
             return null;
         }
 
+        return await DescribeAsync(session, ct);
+    }
+
+    /// <summary>
+    /// One line per failure, at most <see cref="MaxListed"/>, and how many more there are. Null without a failure.
+    /// Compiles the project if that has not been done yet.
+    /// </summary>
+    public static async Task<string?> DescribeAsync(ProjectSession session, CancellationToken ct)
+    {
         _ = await session.GetCompilationAsync(ct);
         var failures = session.Workspace.GetLoadFailures(session.ProjectId);
         if (failures.Count == 0)
