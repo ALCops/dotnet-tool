@@ -286,6 +286,11 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
                     RecordLoadFailures(loaded, referenced);
             }
 
+            // On 30.x a project with a project reference gets its module symbols from a second reference manager,
+            // which knows the referenced modules. Asking for load errors does not load that one; a lookup across
+            // modules does, for the referenced projects too. The name does not have to exist.
+            _ = compilation.GetApplicationObjectTypeSymbolsByNameAcrossModulesAndNamespaces(SymbolKind.Table, "");
+
             ct.ThrowIfCancellationRequested();
             return compilation;
         }
