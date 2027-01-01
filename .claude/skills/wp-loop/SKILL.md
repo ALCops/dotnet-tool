@@ -63,7 +63,7 @@ Verify: `gh pr list --head <branch> --json number,url`. No pull request and a do
 
 ## 4. Review, at most three rounds
 
-Spawn the `wp-reviewer` agent (`subagent_type: "wp-reviewer"`) with the pull request number. It runs the `code-review` skill at high effort and reports confirmed findings. No findings: go on. Findings: spawn a fresh `wp-implementer` with the findings and the branch, which fixes them and pushes; then review again. After the third round, remaining findings become one `needs-review` issue; a remaining confirmed correctness bug also turns the pull request into a draft (`gh pr ready <n> --undo`) and you skip the merge.
+Spawn the `wp-reviewer` agent (`subagent_type: "wp-reviewer"`) with the pull request number. It runs the `code-review` skill at high effort and reports confirmed findings. No findings: go on. Findings: spawn a fresh `wp-implementer` with the findings and the branch, which fixes them and pushes; then review again. After the third round, remaining findings become one `needs-review` issue; a remaining confirmed correctness bug also turns the pull request into a draft (`gh pr ready <n> --undo`) and you skip the merge. Exception: when everything that remains is a wording fix with a stated replacement (a sentence in a note or a doc comment, a changelog line), apply the replacements yourself on the branch, commit them (`docs:` or `test:`), push, and go on to step 5; a third round that ends that way is not a draft and needs no issue.
 
 ## 5. Wait for CI
 
@@ -71,7 +71,7 @@ Spawn the `wp-reviewer` agent (`subagent_type: "wp-reviewer"`) with the pull req
 gh pr checks <n> --watch --interval 60
 ```
 
-Run it in the background and continue when it finishes; the `CI result` check is the one the ruleset requires. Red: read `gh run view <run> --log-failed`, give the implementer the failure, at most two attempts. Still red: draft the pull request, file a `needs-review` issue that names the pull request and the failure, take the next item.
+Run it in the background and continue when it finishes; the `CI result` check is the one the ruleset requires. A draft that you make ready is made ready before its last push (`gh pr ready <n>`, then `git push`): pushing and marking ready within seconds starts two runs on one commit, the newer cancels the older, and when the draft-named run is the newer one the required `CI result` check is missing although a green run exists. If that happened, `gh pr ready <n> --undo` followed by `gh pr ready <n>` starts a fresh run. Red: read `gh run view <run> --log-failed`, give the implementer the failure, at most two attempts. Still red: draft the pull request, file a `needs-review` issue that names the pull request and the failure, take the next item.
 
 ## 6. Merge
 

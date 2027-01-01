@@ -9,6 +9,7 @@
 - PR titles are conventional commits (`feat:`, `fix:`, `feat!:`, `chore:`, `docs:`, `test:`); PRs are squash-merged. Nothing is published before WP10.
 - Decisions are records under `docs/adr/`. A new design question is an issue labeled `decision`, closed by the PR that adds the record. Open questions are decided when the work package that owns them starts, one at a time, each with what the alternative costs.
 - Nothing is scanned from disk at runtime, and nothing proprietary from the BC DevTools enters the package (D9, D22, D24).
+- The tool behaves as Microsoft's AL hosts (almcp, the VS Code language server, `alc`) behave on the same DevTools version, and where they differ from each other it follows the language servers (D29). A deviation needs a strong argument written into a decision record. Before proposing or reviewing how the compiler or the workspace is used, read what the hosts do in `../nav-sdk-source/` at the floor and at the latest version, and say it in the issue or the PR.
 
 ## Source references (sibling checkouts, read-only)
 
