@@ -1,14 +1,17 @@
+# GitVersion 7 structure. GitVersion 6 ignores the keys under "calculation" without an error
+# and computes 0.0.1, so run version 7 or later.
 workflow: GitHubFlow/v1
 
-# The repository inherited mcp-server's history, not its tags. The first release of this
-# tool is 1.0.0, so main computes 1.0.0-alpha.N from the start.
-next-version: 1.0.0
+calculation:
+  # The repository inherited mcp-server's history, not its tags. The first release of this
+  # tool is 1.0.0, so main computes 1.0.0-alpha.N from the start.
+  next-version: 1.0.0
 
-branches:
-  main:
-    label: alpha
-    increment: Minor
-    tracks-release-branches: true
-  release:
-    prevent-increment:
-      when-current-commit-tagged: true # Use tag value when tagged on release branch
+  branches:
+    main:
+      label: alpha
+      increment: Minor
+      tracks-release-branches: true
+    release:
+      prevent-increment:
+        when-current-commit-tagged: true # Use tag value when tagged on release branch
