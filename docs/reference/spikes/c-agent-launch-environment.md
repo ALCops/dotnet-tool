@@ -8,7 +8,7 @@ Which working directory and PATH do GitHub Copilot CLI, Claude Code and Codex gi
 
 ## Answer
 
-- **Register the full path.** It started in every case measured: both agents, on Windows with .NET in its default location, also with a PATH without `~/.dotnet/tools` and without `dotnet`. With .NET in another location, the tool may need `DOTNET_ROOT` to find the runtime ([documented](https://learn.microsoft.com/dotnet/core/tools/troubleshoot-usage-issues), not measured). The agent's own `mcp add` command with `"$HOME/.dotnet/tools/alcops"` stores it: the shell fills in `$HOME`, in bash and in PowerShell.
+- **Register the full path.** It started in every case measured: both agents, on Windows with .NET in its default location, also with a PATH without `~/.dotnet/tools` and without `dotnet`. With .NET in another location, the tool may need `DOTNET_ROOT` to find the runtime ([documented](https://learn.microsoft.com/dotnet/core/tools/troubleshoot-usage-issues), not measured). The agent's own `mcp add` command with `"$HOME/.dotnet/tools/alcops"` stores the full path: the shell fills in `$HOME`, in bash and in PowerShell.
 - **The bare name works only when the agent's PATH has `~/.dotnet/tools`.** The agent passes on the PATH it was started with. On this Windows machine the folder is in the user's PATH, so programs started from the desktop should have it too. On macOS, .NET doesn't add the folder to PATH.
 - **`dnx` helps only when `dotnet` is on PATH and NuGet can be reached.** Then it also starts without `~/.dotnet/tools` on PATH. It asks NuGet at every start: offline it failed, even with a pinned version that was already downloaded.
 - **The working directory is the folder the session was started in**, which can be a subfolder of the project. D24 is right not to rely on it.
@@ -30,8 +30,8 @@ With these notes:
 - **In a configuration file, write the path out.** In Claude Code and Copilot CLI on Windows, `~` doesn't work there and `${USERPROFILE}/.dotnet/tools/alcops` does. Not measured: Codex, `${HOME}` on Linux and macOS, and a bare `$HOME`. Claude Code documents only `${VAR}` and `${VAR:-default}`; Copilot CLI documents `$VAR` for `env` and says nothing about `command`.
 - **In a file that's shared through the repository, use the bare name `alcops`**, because a full path is personal. Whoever gets "failed" there adds `~/.dotnet/tools` to PATH and restarts the agent. The commands in the table don't help: they write the user's configuration, and a project's entry with the same name goes before it in both agents (documented). What does go before the shared entry, documented but not measured: in Claude Code, the same command with `--scope local`; in Copilot CLI, `--additional-mcp-config`, for one session.
 - **Without installing:** command `dnx`, arguments `ALCops --yes -- mcp`. It needs the .NET 10 SDK, `dotnet` on PATH and a connection. Without a version it runs the newest stable release at each start; a prerelease needs `ALCops@<version>` or `--prerelease` before the `--`.
-- **With .NET in a location that isn't the default**, the tool may need `DOTNET_ROOT`. An agent that was started without it, for example from the desktop, needs it in the registration's `env`.
-- **Codex passes on few variables.** Someone who relies on `DOTNET_ROOT`, `BCDEVELOPMENTTOOLSPATH`, `ALCOPS_ANALYZERS` or `ALCOPS_ANALYZERS_CACHE`, or on a proxy set through `HTTPS_PROXY` or `NO_PROXY`, has to list those variables in `env_vars`. Behind such a proxy, the tool can't download the analyzers without them. This was read from Codex's source, not measured.
+- **With .NET in a location that isn't the default**, the tool may need `DOTNET_ROOT`. An agent that was started without it, for example from the desktop, can get it from the registration's `env` field (documented, not measured).
+- **Codex passes on few variables.** Someone who relies on `DOTNET_ROOT`, `BCDEVELOPMENTTOOLSPATH`, `ALCOPS_ANALYZERS` or `ALCOPS_ANALYZERS_CACHE`, or on a proxy set through the proxy variables (`HTTPS_PROXY`, `https_proxy`, `ALL_PROXY`, `NO_PROXY`), has to list those variables in `env_vars`. Behind such a proxy, the tool can't download the analyzers without them. This was read from Codex's source, not measured.
 
 ## Method
 
@@ -73,7 +73,7 @@ With these notes:
 | `cwd` field | Ignored without a message | Works | Works |
 | PATH | The agent's own | The agent's own | The agent's own (source) |
 | Other variables | Passed on | Passed on, although the documentation says "`PATH` and a small set" | A fixed list, without `DOTNET_*` (source) |
-| `env` field | Works | Works | Works |
+| `env` field | (documented) | (documented) | Works |
 | `${VAR}` in `command` | Works | Works | Not documented |
 | Time to start | 30 s, `MCP_TIMEOUT` (documented) | `timeout`, 30 s by default, but at least 60 s to connect (documented) | 10 s, `startup_timeout_sec` |
 
