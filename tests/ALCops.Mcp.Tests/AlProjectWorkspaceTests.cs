@@ -1071,10 +1071,11 @@ public sealed class AlProjectWorkspaceTests : IDisposable
 
     /// <summary>
     /// A loaded dependency propagates its dependencies and has no packages. What it cannot find is then missing in the
-    /// consumer too, although the consumer has that package in its own cache: with a project reference the compiler
-    /// looks up the packages of the dependency first, for the same app ID and minimum version. So here the order of
-    /// the loads does not matter. <c>al compile</c> of the consumer is clean. The list is the same on 18.x and 30.x, and
-    /// almcp 30.0.47 has the same errors (with AL1045 for the missing folder). #123 owns it.
+    /// consumer too, although the consumer has that package in its own cache: the compiler looks up a package that a
+    /// referenced project propagates, with the same or a higher minimum version, in the cache of that project, and does
+    /// not fall back to the consumer's own. So here the order of the loads does not matter. It is not the sharing of
+    /// #123, and its options do not close it (F13). <c>al compile</c> of the consumer is clean. The list is the same on
+    /// 18.x and 30.x, and almcp 30.0.47 has the same errors (with AL1045 for the missing folder).
     /// </summary>
     [AlCompilerTheory]
     [InlineData(true)]
