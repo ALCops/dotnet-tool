@@ -112,4 +112,20 @@ public sealed class ExternalAnalyzerLoaderTests : IDisposable
 
         Assert.Equal(Path.Combine(tools, "ALCops.LinterCop.dll"), result);
     }
+
+    [CaseSensitivityFact(caseSensitive: true)]
+    public void FoldersThatDifferOnlyInCase_AreTwoAnalyzersWhereTheFileSystemIsCaseSensitive()
+    {
+        string lower = CreateDir("cops"), upper = CreateDir("COPS");
+        CreateStubDll(lower, "My.dll");
+        CreateStubDll(upper, "My.dll");
+        var loader = new ExternalAnalyzerLoader(new BcToolsLocator(CreateDir("tools")));
+
+        // A stub cannot be loaded, but the answer, without analyzers, is cached like any other.
+        string? Loaded(string folder) =>
+            loader.ResolveAndLoad(AnalyzerSpec.Parse(Path.Combine(folder, "My.dll")), _root)?.DllPath;
+
+        Assert.Equal(Path.Combine(lower, "My.dll"), Loaded(lower));
+        Assert.Equal(Path.Combine(upper, "My.dll"), Loaded(upper));
+    }
 }

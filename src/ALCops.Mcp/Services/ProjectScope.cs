@@ -126,4 +126,8 @@ internal static class ProjectScope
         OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
             ? StringComparer.OrdinalIgnoreCase
             : StringComparer.Ordinal;
+
+    /// <summary>The same rule as <see cref="PathComparer"/>, for methods that take a <see cref="StringComparison"/>.</summary>
+    internal static StringComparison PathComparison { get; } =
+        PathComparer == StringComparer.OrdinalIgnoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 }

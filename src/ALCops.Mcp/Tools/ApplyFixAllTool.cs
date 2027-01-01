@@ -176,7 +176,7 @@ public sealed class ApplyFixAllTool
             // changes describes exactly filesChanged: every computed change on a dry run, else the written files.
             var changedFiles = dryRun
                 ? result.Changes
-                : [.. result.Changes.Where(c => written.Contains(c.FilePath, StringComparer.OrdinalIgnoreCase))];
+                : [.. result.Changes.Where(c => written.Contains(c.FilePath, ProjectScope.PathComparer))];
 
             return ToolResults.Ok(new
             {
@@ -224,18 +224,19 @@ public sealed class ApplyFixAllTool
     /// coordinates, which only exist on disk for files that were written (<paramref name="writtenPaths"/>)
     /// or not changed at all. For every change that was not written (skipped as a conflict, refused
     /// all-or-nothing, or rolled back) its residuals are dropped and its original diagnostics are
-    /// reported instead. Paths compare case-insensitively; duplicates (a residual the fallback could
-    /// not fix that is also an original) are listed once.
+    /// reported instead. Paths compare with
+    /// <see cref="ProjectScope.PathComparer"/>; duplicates (a residual the fallback could not fix that is
+    /// also an original) are listed once.
     /// </summary>
     internal static IReadOnlyList<FixAllUnfixedDiagnostic> MergeUnfixed(
         FixAllResult result, IReadOnlyCollection<string> writtenPaths)
     {
-        var written = new HashSet<string>(writtenPaths, StringComparer.OrdinalIgnoreCase);
+        var written = new HashSet<string>(writtenPaths, ProjectScope.PathComparer);
         var unwritten = result.Changes.Where(c => !written.Contains(c.FilePath)).ToList();
         if (unwritten.Count == 0)
             return result.Unfixed;
 
-        var unwrittenPaths = new HashSet<string>(unwritten.Select(c => c.FilePath), StringComparer.OrdinalIgnoreCase);
+        var unwrittenPaths = new HashSet<string>(unwritten.Select(c => c.FilePath), ProjectScope.PathComparer);
         return result.Unfixed
             .Where(d => !unwrittenPaths.Contains(d.FilePath))
             .Concat(unwritten.SelectMany(c => c.Diagnostics))
