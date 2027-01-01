@@ -133,7 +133,7 @@ public sealed class StandardOutputGuardTests
     /// Clears the signature of the local header of <c>SymbolReference.json</c>, which is 30 bytes before the name.
     /// The first occurrence of the name is that header, the second one the ZIP's directory, which stays intact.
     /// </summary>
-    private static async Task DamageSymbolsAsync(string package)
+    internal static async Task DamageSymbolsAsync(string package)
     {
         var bytes = await File.ReadAllBytesAsync(package);
         var signature = bytes.AsMemory(bytes.AsSpan().IndexOf("SymbolReference.json"u8) - 30, 4);

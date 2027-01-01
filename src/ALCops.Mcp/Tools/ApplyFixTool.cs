@@ -92,7 +92,8 @@ public sealed class ApplyFixTool
                     outcome.MessageOverride
                         ?? ToolErrors.NotFoundMessage(reason, diagnosticId, filePath, line, column, equivalenceKey),
                     filePath, diagnosticId,
-                    reason == FixNotFoundReason.NoFixForEquivalenceKey ? outcome.Candidates : null);
+                    reason == FixNotFoundReason.NoFixForEquivalenceKey ? outcome.Candidates : null,
+                    detail: await DependencyLoadFailures.DescribeAsync(session, reason, cancellationToken));
             }
 
             var fix = outcome.Fix!;

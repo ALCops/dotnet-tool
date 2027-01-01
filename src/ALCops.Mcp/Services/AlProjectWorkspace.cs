@@ -17,6 +17,9 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
     /// <summary>See <see cref="GetCompilationAsync"/>. Never disposed: it holds no wait handle, and a call may still be in it.</summary>
     private readonly SemaphoreSlim _symbolGate = new(1, 1);
 
+    /// <summary>The projects whose load failures are in the log. Only used inside <see cref="_symbolGate"/>.</summary>
+    private readonly HashSet<ProjectId> _loadFailuresLogged = [];
+
     public AlProjectWorkspace()
         : base(HostServices.DefaultHost, "ALCops.Mcp")
     {
@@ -92,6 +95,7 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
     /// look in each other's cache, and a package missed that way stays missing. So the load happens here,
     /// one project at a time; later compilations of the project reuse what it found.
     /// </para>
+    /// <para>The first compilation of a project logs the dependencies that could not be loaded.</para>
     /// </summary>
     public async ValueTask<Compilation> GetCompilationAsync(Project project, CancellationToken ct)
     {
@@ -103,11 +107,28 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
 
             // Any lookup across modules loads the references; the name does not have to exist.
             _ = compilation.GetApplicationObjectTypeSymbolsByNameAcrossModulesAndNamespaces(SymbolKind.Table, "");
+            LogLoadFailuresOnce(project, compilation, ct);
             return compilation;
         }
         finally
         {
             _symbolGate.Release();
+        }
+    }
+
+    private void LogLoadFailuresOnce(Project project, Compilation compilation, CancellationToken ct)
+    {
+        if (_loadFailuresLogged.Contains(project.Id))
+            return;
+
+        var failures = DependencyLoadFailures.Of(compilation, ct);
+        _loadFailuresLogged.Add(project.Id);
+
+        if (failures.Count > 0)
+        {
+            Console.Error.WriteLine(
+                $"Warning: {Path.GetFullPath(project.FilePath!)}: packages of dependencies could not be loaded, so diagnostics and fixes " +
+                $"can be missing: {string.Join("; ", failures)}");
         }
     }
 }
