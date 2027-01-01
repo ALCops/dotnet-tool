@@ -90,7 +90,7 @@ public sealed class ApplyFixAllTool
             string? warning = null;
             if (fixAllScope == FixAllScope.Project && !string.IsNullOrWhiteSpace(filePath))
             {
-                warning = "filePath is ignored when scope='project'; the fix was applied across the whole project.";
+                warning = "filePath is ignored when scope='project'; the scope is the whole project.";
                 filePath = null;
             }
 
@@ -105,14 +105,7 @@ public sealed class ApplyFixAllTool
             switch (result.Status)
             {
                 case FixAllStatus.NoDiagnosticsFound:
-                    // Without the symbols of a dependency, "no occurrences" does not mean that the code is clean.
-                    if (await DependencyLoadFailures.DescribeAsync(session, cancellationToken) is { } loadFailures)
-                    {
-                        var incomplete = "Packages of dependencies could not be loaded, so the compilation is incomplete and " +
-                            $"occurrences of {diagnosticId} can be missing; fix the package cache and restart the server.\n{loadFailures}";
-                        warning = warning is null ? incomplete : $"{warning}\n{incomplete}";
-                    }
-
+                    warning = await AddLoadFailuresAsync(warning, session, diagnosticId, cancellationToken);
                     return ToolResults.Ok(new
                     {
                         applied = false,
@@ -137,7 +130,8 @@ public sealed class ApplyFixAllTool
                         result.Candidates, filePath, diagnosticId);
             }
 
-            // Completed
+            // Completed. The warning is built before the write, so that a failure to build it cannot hide what was written.
+            warning = await AddLoadFailuresAsync(warning, session, diagnosticId, cancellationToken);
             IReadOnlyList<string> written = [];
             List<FileWriteConflict> conflicts = [];
             string? conflictMessage = null;
@@ -208,6 +202,21 @@ public sealed class ApplyFixAllTool
         {
             return ToolErrors.Faulted(ex);
         }
+    }
+
+    /// <summary>
+    /// <paramref name="warning"/> followed by the dependencies whose package could not be loaded, if any: without
+    /// their symbols the compiler can miss occurrences, so neither "none found" nor "all fixed" is certain.
+    /// </summary>
+    private static async Task<string?> AddLoadFailuresAsync(
+        string? warning, ProjectSession session, string diagnosticId, CancellationToken cancellationToken)
+    {
+        if (await DependencyLoadFailures.DescribeAsync(session, cancellationToken) is not { } loadFailures)
+            return warning;
+
+        var incomplete = "Packages of dependencies could not be loaded, so the compilation is incomplete and " +
+            $"occurrences of {diagnosticId} can be missing; fix the package cache and restart the server.\n{loadFailures}";
+        return warning is null ? incomplete : $"{warning}\n{incomplete}";
     }
 
     /// <summary>
