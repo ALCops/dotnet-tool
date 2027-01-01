@@ -286,9 +286,6 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
                     RecordLoadFailures(loaded, referenced);
             }
 
-            // Any lookup across modules loads what is left of the references; the name does not have to exist.
-            _ = compilation.GetApplicationObjectTypeSymbolsByNameAcrossModulesAndNamespaces(SymbolKind.Table, "");
-
             ct.ThrowIfCancellationRequested();
             return compilation;
         }
