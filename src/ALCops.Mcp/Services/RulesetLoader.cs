@@ -6,21 +6,33 @@ namespace ALCops.Mcp.Services;
 public sealed class RulesetLoader
 {
     private static readonly HttpClient HttpClient = new() { Timeout = TimeSpan.FromSeconds(15) };
-    private readonly ConcurrentDictionary<string, Dictionary<string, RuleAction>> _cache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<(string Path, bool EnableExternal), CachedRuleset> _cache = new();
+
+    /// <summary>
+    /// The merged rules, and the local files that they come from, the included ones too, with the stamp from before the
+    /// read. The stamp is null for a file that did not exist or could not be read.
+    /// </summary>
+    private sealed record CachedRuleset(
+        Dictionary<string, RuleAction> Rules, IReadOnlyDictionary<string, FileStamp?> Files)
+    {
+        public bool IsCurrent => Files.All(file => FileStamp.OfExisting(file.Key) == file.Value);
+    }
 
     /// <summary>
     /// Loads a ruleset and all its included rulesets, returning a merged map of diagnosticId → action.
-    /// Later rules override earlier ones. Local rules override included rulesets.
+    /// Later rules override earlier ones. Local rules override included rulesets. Read again when one of its local
+    /// files has changed; a ruleset behind a URL only together with those.
     /// </summary>
     public async Task<Dictionary<string, RuleAction>> LoadAsync(string rulesetPath, bool enableExternalRulesets = true)
     {
         var fullPath = Path.GetFullPath(rulesetPath);
-        if (_cache.TryGetValue(fullPath, out var cached))
-            return cached;
+        if (_cache.TryGetValue((fullPath, enableExternalRulesets), out var cached) && cached.IsCurrent)
+            return cached.Rules;
 
         var result = new Dictionary<string, RuleAction>(StringComparer.OrdinalIgnoreCase);
-        await LoadRecursiveAsync(fullPath, result, enableExternalRulesets, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
-        _cache[fullPath] = result;
+        var files = new Dictionary<string, FileStamp?>(ProjectScope.PathComparer);
+        await LoadRecursiveAsync(fullPath, result, enableExternalRulesets, new HashSet<string>(StringComparer.OrdinalIgnoreCase), files);
+        _cache[(fullPath, enableExternalRulesets)] = new CachedRuleset(result, files);
         return result;
     }
 
@@ -28,10 +40,15 @@ public sealed class RulesetLoader
         string pathOrUrl,
         Dictionary<string, RuleAction> mergedRules,
         bool enableExternalRulesets,
-        HashSet<string> visited)
+        HashSet<string> visited,
+        Dictionary<string, FileStamp?> files)
     {
         if (!visited.Add(pathOrUrl))
             return; // Prevent circular includes
+
+        // Before the read, so that a write in between counts as a change.
+        if (!IsUrl(pathOrUrl))
+            files[pathOrUrl] = FileStamp.OfExisting(pathOrUrl);
 
         RulesetDocument? doc;
         try
@@ -41,6 +58,10 @@ public sealed class RulesetLoader
         catch (Exception ex)
         {
             Console.Error.WriteLine($"Warning: Failed to load ruleset {pathOrUrl}: {ex.Message}");
+
+            // A locked file keeps its stamp when it can be read again.
+            if (ex is IOException or UnauthorizedAccessException && !IsUrl(pathOrUrl))
+                files[pathOrUrl] = null;
             return;
         }
 
@@ -63,8 +84,7 @@ public sealed class RulesetLoader
                 if (include.Path is null)
                     continue;
 
-                var isExternal = include.Path.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
-                              || include.Path.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
+                var isExternal = IsUrl(include.Path);
 
                 if (isExternal && !enableExternalRulesets)
                 {
@@ -77,7 +97,7 @@ public sealed class RulesetLoader
                     ? include.Path
                     : ResolveRelativePath(pathOrUrl, include.Path);
 
-                await LoadRecursiveAsync(resolvedPath, mergedRules, enableExternalRulesets, visited);
+                await LoadRecursiveAsync(resolvedPath, mergedRules, enableExternalRulesets, visited, files);
             }
         }
 
@@ -98,8 +118,7 @@ public sealed class RulesetLoader
     {
         string json;
 
-        if (pathOrUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
-         || pathOrUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        if (IsUrl(pathOrUrl))
         {
             if (!enableExternalRulesets)
                 return null;
@@ -117,10 +136,13 @@ public sealed class RulesetLoader
         return JsonSerializer.Deserialize<RulesetDocument>(json, RulesetJsonOptions);
     }
 
+    private static bool IsUrl(string pathOrUrl) =>
+        pathOrUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+        || pathOrUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
+
     private static string ResolveRelativePath(string basePath, string relativePath)
     {
-        if (basePath.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
-         || basePath.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        if (IsUrl(basePath))
         {
             // Resolve relative to URL directory
             var baseUri = new Uri(basePath);

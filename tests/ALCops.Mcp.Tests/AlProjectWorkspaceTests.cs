@@ -769,7 +769,7 @@ public sealed class AlProjectWorkspaceTests : IDisposable
             $"Dependency ({dependency}) -> DependencyConsumer ({consumer.ProjectPath}) -> " +
             $"DependencyPropagator ({middle.ProjectPath}) -> Dependency.",
             refused.Message, StringComparison.Ordinal);
-        AssertTellsWhichAppJsonToEdit(refused);
+        AssertTellsWhichAppJsonToEdit(refused, "from the app.json of another project in the cycle");
         Assert.Same(solution, consumer.Workspace.CurrentSolution);
         Assert.Same(consumer, await LoadAsync(consumer.ProjectPath));
 
@@ -824,7 +824,7 @@ public sealed class AlProjectWorkspaceTests : IDisposable
         Assert.Equal([first.ProjectPath], refused.LoadedProjectPaths);
         Assert.Contains(second, refused.Message, StringComparison.Ordinal);
         Assert.Contains(first.ProjectPath, refused.Message, StringComparison.Ordinal);
-        AssertTellsWhichAppJsonToEdit(refused);
+        AssertTellsWhichAppJsonToEdit(refused, $"in {Path.Combine(first.ProjectPath, "app.json")}");
         Assert.Same(solution, consumer.Workspace.CurrentSolution);
         Assert.Same(first, await LoadAsync(first.ProjectPath));
         AssertReferences(consumer, projects: [first], symbols: []);
@@ -1193,12 +1193,11 @@ public sealed class AlProjectWorkspaceTests : IDisposable
         Assert.Equal(symbols, session.GetProject().SymbolReferences.Select(reference => reference.Name));
     }
 
-    /// <summary>The app.json of a loaded project is not read again (F15), so editing that one takes a restart.</summary>
-    private static void AssertTellsWhichAppJsonToEdit(ProjectConflictException refused)
+    /// <summary>Of either side: the app.json of a loaded project is read again as well (F15).</summary>
+    private static void AssertTellsWhichAppJsonToEdit(ProjectConflictException refused, string loaded)
     {
         Assert.Contains(Path.Combine(refused.ProjectPath, "app.json"), refused.Message, StringComparison.Ordinal);
-        Assert.Contains(
-            "the server after changing the app.json of a loaded project", refused.Message, StringComparison.Ordinal);
+        Assert.Contains($"or {loaded}", refused.Message, StringComparison.Ordinal);
     }
 
     private const int ManyDependencies = 30;

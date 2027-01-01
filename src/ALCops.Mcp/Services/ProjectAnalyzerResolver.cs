@@ -92,6 +92,23 @@ public sealed class ProjectAnalyzerResolver
     public static IReadOnlyList<string>? GetConfiguredAssemblyProbingPaths(string projectPath)
         => ReadPathsFromSettings(projectPath, "al.assemblyProbingPaths");
 
+    /// <summary>
+    /// The files that the settings of a project are read from, as absolute paths, whether they exist or not: the
+    /// settings of VS Code and of AL-Go, and the ruleset when there is one. Not the rulesets that it includes, which
+    /// only <see cref="RulesetLoader"/> knows.
+    /// </summary>
+    internal static IReadOnlyList<string> GetConfigurationFiles(string projectPath)
+    {
+        string?[] files =
+        [
+            Path.Combine(projectPath, ".vscode", "settings.json"),
+            FindRepoRoot(projectPath) is { } repoRoot ? Path.Combine(repoRoot, ".AL-Go", "settings.json") : null,
+            Path.Combine(projectPath, ".AL-Go", "settings.json"),
+            FindRulesetPath(projectPath),
+        ];
+        return [.. files.OfType<string>().Select(Path.GetFullPath).Distinct(ProjectScope.PathComparer)];
+    }
+
     private static List<string>? ReadPathsFromSettings(string projectPath, string propertyName)
     {
         var settingsPath = Path.Combine(projectPath, ".vscode", "settings.json");

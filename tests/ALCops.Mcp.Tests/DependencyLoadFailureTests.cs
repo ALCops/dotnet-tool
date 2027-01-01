@@ -102,25 +102,46 @@ public sealed class DependencyLoadFailureTests : IDisposable
         Assert.Contains(PackageName, Assert.Single(DetailLines(result, "NoDiagnosticAtPosition")), StringComparison.Ordinal);
     }
 
-    /// <summary>The compilation stays incomplete until the server restarts, whatever happens to the file.</summary>
+    /// <summary>The package cache changed, so the project is reloaded (F15) and the detail is about what is there now.</summary>
     [AlCompilerFact]
-    public async Task GetFixes_DamagedPackageMovedAfterTheLoad_StaysInDetail()
+    public async Task GetFixes_DamagedPackageMovedAfterTheLoad_IsNotFoundAnyMore()
     {
         var project = CopyFixture("DependencyConsumer");
         var package = await BuildPackageAsync("Dependency", Path.Combine(CreatePackageCache(project), PackageName));
         await StandardOutputGuardTests.DamageSymbolsAsync(package);
-        var before = DetailLines(
-            await GetFixesAsync(project, "ConsumerMgt.al", UseValidate, 8, 25), "NoDiagnosticAtPosition");
+        DetailLines(await GetFixesAsync(project, "ConsumerMgt.al", UseValidate, 8, 25), "NoDiagnosticAtPosition");
 
         File.Move(package, package + ".moved");
 
-        Assert.Equal(before, DetailLines(
-            await GetFixesAsync(project, "ConsumerMgt.al", UseValidate, 8, 25), "NoDiagnosticAtPosition"));
+        var after = DetailLines(
+            await GetFixesAsync(project, "ConsumerMgt.al", UseValidate, 8, 25), "NoDiagnosticAtPosition");
+        AssertNamesTheDependency(after);
 
-        // An edit gives a new compilation, which reuses what the first one loaded.
+        // An edit gives a new compilation, which reuses what the reload loaded.
         await File.AppendAllTextAsync(Path.Combine(project, "ConsumerMgt.al"), "\n// edited\n", _cts.Token);
-        Assert.Equal(before, DetailLines(
+        Assert.Equal(after, DetailLines(
             await GetFixesAsync(project, "ConsumerMgt.al", UseValidate, 8, 25), "NoDiagnosticAtPosition"));
+    }
+
+    /// <summary>
+    /// The advice of the detail is to restart the server too, because a repair does not always show without it: not when
+    /// the package has dependencies that the compiler did not get to know (the <c>Today_*</c> tests in
+    /// <see cref="ProjectReloadTests"/>). This package has none.
+    /// </summary>
+    [AlCompilerFact]
+    public async Task GetFixes_DamagedPackageRepairedAfterTheLoad_FindsTheFixWithoutARestart()
+    {
+        var project = CopyFixture("DependencyConsumer");
+        var package = await BuildPackageAsync("Dependency", Path.Combine(CreatePackageCache(project), PackageName));
+        var intact = await File.ReadAllBytesAsync(package, _cts.Token);
+        await StandardOutputGuardTests.DamageSymbolsAsync(package);
+        DetailLines(await GetFixesAsync(project, "ConsumerMgt.al", UseValidate, 8, 25), "NoDiagnosticAtPosition");
+
+        // The same length, so only the time stamp tells them apart.
+        await File.WriteAllBytesAsync(package, intact, _cts.Token);
+
+        ToolResultAssert.Ok(await GetFixesAsync(project, "ConsumerMgt.al", UseValidate, 8, 25));
+        AssertNoDetail(await GetFixesAsync(project, "ConsumerMgt.al", UseValidate, 1, 1), "NoDiagnosticAtPosition");
     }
 
     /// <summary>
@@ -128,7 +149,7 @@ public sealed class DependencyLoadFailureTests : IDisposable
     /// It prints when it cannot open the package, and that is the moment of the cancellation here.
     /// </summary>
     [AlCompilerFact]
-    public async Task GetFixes_CancelledDuringTheLoadAndPackageMoved_NamesItInDetail()
+    public async Task CancelledDuringTheLoadAndPackageMoved_IsStillNamed()
     {
         var project = CopyFixture("DependencyConsumer");
         var package = await BuildPackageAsync("Dependency", Path.Combine(CreatePackageCache(project), PackageName));
@@ -144,8 +165,8 @@ public sealed class DependencyLoadFailureTests : IDisposable
 
         File.Move(package, package + ".moved");
 
-        var line = Assert.Single(DetailLines(
-            await GetFixesAsync(project, "ConsumerMgt.al", UseValidate, 8, 25), "NoDiagnosticAtPosition"));
+        // Not a call of the tool, which would reload the project because its package cache has changed.
+        var line = await DependencyLoadFailures.DescribeAsync(session, _cts.Token);
         Assert.StartsWith("AL1023: ", line, StringComparison.Ordinal);
         Assert.Contains(PackageName, line, StringComparison.Ordinal);
     }

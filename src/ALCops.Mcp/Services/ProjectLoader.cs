@@ -97,20 +97,13 @@ public sealed class ProjectLoader
 
         SweepTempFiles(projectPath, TimeSpan.Zero);
 
+        var inputs = await ProjectInputs.ReadAsync(projectPath, previous: null, ct);
         var alFiles = EnumerateAlFiles(projectPath);
 
         if (alFiles.Length == 0)
             throw new InvalidOperationException($"No .al files found in {projectPath}");
 
-        var appJson = await ReadAppJsonAsync(appJsonPath, ct);
-
-        var diagnostics = new List<Diagnostic>();
-        var projectInfo = workspace.CreateProject(
-            projectPath, appJson, FindPackageCachePaths(projectPath), FindAssemblyProbingPaths(projectPath), diagnostics);
-
-        foreach (var diagnostic in diagnostics.Where(d => d.Severity >= DiagnosticSeverity.Warning))
-            Console.Error.WriteLine($"Warning: {appJsonPath}: {diagnostic.Id}: {diagnostic.GetMessage()}");
-
+        var projectInfo = await DescribeProjectAsync(workspace, projectPath, ct);
         var documents = ImmutableDictionary.CreateBuilder<string, TrackedDocument>(StringComparer.OrdinalIgnoreCase);
         var documentInfos = new List<DocumentInfo>();
 
@@ -129,7 +122,48 @@ public sealed class ProjectLoader
 
         workspace.AddProject(projectInfo.WithDocuments(documentInfos));
 
-        return new ProjectSession(workspace, projectInfo.Id, projectPath, documents.ToImmutable());
+        return new ProjectSession(workspace, projectInfo.Id, projectPath, inputs, documents.ToImmutable());
+    }
+
+    /// <summary>
+    /// Reloads the project of <paramref name="session"/> in its workspace when its app.json, package cache or config
+    /// has changed since it was loaded. The .al files are not read: they have a refresh of their own. When it fails, the
+    /// project stays as it was and the next call tries again. One at a time: the caller has the load gate.
+    /// </summary>
+    /// <returns>Whether the project was reloaded.</returns>
+#pragma warning disable CA1822 // Not static, like LoadProjectAsync.
+    internal async Task<bool> ReloadIfChangedAsync(ProjectSession session, CancellationToken ct)
+#pragma warning restore CA1822
+    {
+        var inputs = await ProjectInputs.ReadAsync(session.ProjectPath, session.Inputs, ct);
+        var changes = inputs.ChangesSince(session.Inputs);
+        if (changes.Count > 0)
+        {
+            var projectInfo = await DescribeProjectAsync(session.Workspace, session.ProjectPath, ct);
+            await session.Workspace.ReloadProjectAsync(
+                session.ProjectId, projectInfo, inputs.PackagesChangedSince(session.Inputs), ct);
+            Console.Error.WriteLine($"Reloaded {session.ProjectPath}: changed {string.Join(", ", changes)}.");
+        }
+
+        session.Inputs = inputs;
+        return changes.Count > 0;
+    }
+
+    /// <summary>The project as app.json and the config declare it, without documents and without adding it.</summary>
+    private static async Task<ProjectInfo> DescribeProjectAsync(
+        AlProjectWorkspace workspace, string projectPath, CancellationToken ct)
+    {
+        var appJsonPath = Path.Combine(projectPath, "app.json");
+        var appJson = await ReadAppJsonAsync(appJsonPath, ct);
+
+        var diagnostics = new List<Diagnostic>();
+        var projectInfo = workspace.CreateProject(
+            projectPath, appJson, FindPackageCachePaths(projectPath), FindAssemblyProbingPaths(projectPath), diagnostics);
+
+        foreach (var diagnostic in diagnostics.Where(d => d.Severity >= DiagnosticSeverity.Warning))
+            Console.Error.WriteLine($"Warning: {appJsonPath}: {diagnostic.Id}: {diagnostic.GetMessage()}");
+
+        return projectInfo;
     }
 
     /// <summary>
@@ -152,14 +186,17 @@ public sealed class ProjectLoader
     }
 
     /// <summary>
-    /// The package cache folders that exist. Honours al.packageCachePath like the AL extension does
+    /// The package cache folders, which need not exist. Honours al.packageCachePath like the AL extension does
     /// (multi-app repos routinely point every project at one shared cache), falling back to the
     /// conventional .alpackages.
     /// </summary>
+    internal static List<string> GetPackageCachePaths(string projectPath) =>
+        ToAbsolutePaths(projectPath, ProjectAnalyzerResolver.GetConfiguredPackageCachePaths(projectPath) ?? [".alpackages"]);
+
+    /// <summary>The folders of <see cref="GetPackageCachePaths"/> that exist.</summary>
     private static List<string> FindPackageCachePaths(string projectPath)
     {
-        var configured = ProjectAnalyzerResolver.GetConfiguredPackageCachePaths(projectPath) ?? [".alpackages"];
-        var candidates = ToAbsolutePaths(projectPath, configured);
+        var candidates = GetPackageCachePaths(projectPath);
         var packagePaths = candidates.Where(Directory.Exists).ToList();
 
         if (packagePaths.Count == 0)
