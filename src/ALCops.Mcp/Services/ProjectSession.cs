@@ -96,7 +96,7 @@ public sealed class ProjectSession : IDisposable
 
             var onDisk = new HashSet<string>(
                 ProjectLoader.EnumerateAlFiles(ProjectPath),
-                StringComparer.OrdinalIgnoreCase);
+                ProjectScope.PathComparer);
 
             newDocs = _documents.ToBuilder();
 
@@ -233,5 +233,5 @@ public sealed class ProjectSession : IDisposable
     private static ImmutableDictionary<string, DocumentId> BuildDocumentIdMap(
         ImmutableDictionary<string, TrackedDocument> documents) =>
         documents.ToImmutableDictionary(
-            kv => kv.Key, kv => kv.Value.Id, StringComparer.OrdinalIgnoreCase);
+            kv => kv.Key, kv => kv.Value.Id, ProjectScope.PathComparer);
 }

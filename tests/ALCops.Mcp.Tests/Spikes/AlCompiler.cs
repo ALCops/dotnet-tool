@@ -11,17 +11,23 @@ namespace ALCops.Mcp.Tests.Spikes;
 /// One reported diagnostic, reduced to what the compiler's text output and the tool's own compilation
 /// both give. <see cref="File"/> is relative to the project folder, with forward slashes.
 /// <see cref="Line"/> and <see cref="Column"/> are 1-based; 0 when there is no location.
-/// <see cref="Severity"/> is the word <c>alc</c> prints: <c>error</c> or <c>warning</c>.
+/// <see cref="Severity"/> is the word <c>alc</c> prints: <c>error</c>, <c>warning</c> or <c>info</c>.
 /// </summary>
 internal sealed record ReportedDiagnostic(string File, int Line, int Column, string Severity, string Id)
 {
     public override string ToString() => $"{File}({Line},{Column}): {Severity} {Id}";
 
-    /// <summary>The errors and warnings of an in-process compilation, in the shape of the compiler's output.</summary>
-    public static IReadOnlyList<ReportedDiagnostic> From(string projectPath, IEnumerable<Diagnostic> diagnostics) =>
+    /// <summary>
+    /// The diagnostics of an in-process compilation that the compiler prints, in the shape of the compiler's output. The
+    /// ruleset comes before the filter on hidden ones: it can raise a hidden rule, and it can hide a rule.
+    /// </summary>
+    public static IReadOnlyList<ReportedDiagnostic> From(
+        string projectPath, IEnumerable<Diagnostic> diagnostics, Dictionary<string, RuleAction>? ruleActions = null) =>
         Sorted(diagnostics
-            .Where(d => d.Severity >= DiagnosticSeverity.Warning && !d.IsSuppressed)
-            .Select(d => From(projectPath, d)));
+            .Where(d => !d.IsSuppressed)
+            .Select(d => (Diagnostic: d, Severity: SeverityOf(d, ruleActions)))
+            .Where(d => d.Severity is not (null or DiagnosticSeverity.Hidden))
+            .Select(d => From(projectPath, d.Diagnostic, Word(d.Severity!.Value))));
 
     /// <summary>A fixed order that keeps duplicates: a diagnostic reported twice is not the same as one reported once.</summary>
     public static IReadOnlyList<ReportedDiagnostic> Sorted(IEnumerable<ReportedDiagnostic> diagnostics) =>
@@ -38,13 +44,20 @@ internal sealed record ReportedDiagnostic(string File, int Line, int Column, str
     public static string RelativeFile(string projectPath, string path) =>
         Path.GetRelativePath(projectPath, Path.GetFullPath(path, projectPath)).Replace('\\', '/');
 
-    private static ReportedDiagnostic From(string projectPath, Diagnostic diagnostic)
+    /// <summary>The word <c>alc</c> prints for a severity.</summary>
+    private static string Word(DiagnosticSeverity severity) => severity.ToString().ToLowerInvariant();
+
+    /// <summary>The severity with the ruleset applied; null when the ruleset turns the rule off.</summary>
+    private static DiagnosticSeverity? SeverityOf(Diagnostic diagnostic, Dictionary<string, RuleAction>? ruleActions) =>
+        RulesetFilter.IsSuppressed(ruleActions, diagnostic.Id, out var severity) ? null : severity ?? diagnostic.Severity;
+
+    private static ReportedDiagnostic From(string projectPath, Diagnostic diagnostic, string severity)
     {
-        var severity = diagnostic.Severity == DiagnosticSeverity.Error ? "error" : "warning";
-        if (!diagnostic.Location.IsInSource)
+        // Not Location.IsInSource: a diagnostic about app.json has a position in that file.
+        var span = diagnostic.Location.GetLineSpan();
+        if (string.IsNullOrEmpty(span.Path))
             return new ReportedDiagnostic("", 0, 0, severity, diagnostic.Id);
 
-        var span = diagnostic.Location.GetLineSpan();
         return new ReportedDiagnostic(
             RelativeFile(projectPath, span.Path),
             span.StartLinePosition.Line + 1,
@@ -68,8 +81,9 @@ internal static partial class AlCompiler
     /// <summary>Compiles <paramref name="projectPath"/> into <paramref name="packagePath"/> and returns every diagnostic with an ID.</summary>
     public static async Task<IReadOnlyList<ReportedDiagnostic>> CompileAsync(
         string projectPath, string packagePath, IEnumerable<string>? analyzers = null, string? assemblyProbingPath = null,
-        CancellationToken ct = default)
+        string? packageCachePath = null, string? rulesetPath = null, CancellationToken ct = default)
     {
+        Assert.True(IsAvailable, "alc is not available: BC DevTools not found.");
         var startInfo = new ProcessStartInfo(DotnetHost.Resolve())
         {
             RedirectStandardOutput = true,
@@ -84,13 +98,15 @@ internal static partial class AlCompiler
         // out what later stages would report, while the tool's compilation always reports every stage.
         startInfo.ArgumentList.Add("/continuebuildonerror+");
         // alc refuses a package cache folder that does not exist (AL1018).
-        var packageCache = Path.Combine(projectPath, ".alpackages");
+        var packageCache = packageCachePath ?? Path.Combine(projectPath, ".alpackages");
         if (Directory.Exists(packageCache))
             startInfo.ArgumentList.Add($"/packagecachepath:{packageCache}");
         foreach (var analyzer in analyzers ?? [])
             startInfo.ArgumentList.Add($"/analyzer:{analyzer}");
         if (assemblyProbingPath is not null)
             startInfo.ArgumentList.Add($"/assemblyprobingpaths:{assemblyProbingPath}");
+        if (rulesetPath is not null)
+            startInfo.ArgumentList.Add($"/ruleset:{rulesetPath}");
 
         using var process = Process.Start(startInfo)!;
         var stdout = process.StandardOutput.ReadToEndAsync(ct);
@@ -133,7 +149,7 @@ internal static partial class AlCompiler
     private static int ToInt(Group group) =>
         group.Success ? int.Parse(group.Value, CultureInfo.InvariantCulture) : 0;
 
-    [GeneratedRegex(@"^(?:(?<path>.+?)\((?<line>\d+),(?<column>\d+)\): )?(?<severity>error|warning) (?<id>[A-Z]+\d+): ")]
+    [GeneratedRegex(@"^(?:(?<path>.+?)\((?<line>\d+),(?<column>\d+)\): )?(?<severity>error|warning|info) (?<id>[A-Z]+\d+): ")]
     private static partial Regex DiagnosticLine();
 }
 

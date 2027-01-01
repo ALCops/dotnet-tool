@@ -6,7 +6,10 @@ namespace ALCops.Mcp.Services;
 public sealed class RulesetLoader
 {
     private static readonly HttpClient HttpClient = new() { Timeout = TimeSpan.FromSeconds(15) };
-    private readonly ConcurrentDictionary<(string Path, bool EnableExternal), CachedRuleset> _cache = new();
+    private readonly ConcurrentDictionary<(string Path, bool EnableExternal), CachedRuleset> _cache = new(
+        EqualityComparer<(string Path, bool EnableExternal)>.Create(
+            (x, y) => x.EnableExternal == y.EnableExternal && ProjectScope.PathComparer.Equals(x.Path, y.Path),
+            key => HashCode.Combine(ProjectScope.PathComparer.GetHashCode(key.Path), key.EnableExternal)));
 
     /// <summary>What a URL last answered. It stands in when the URL does not answer, so that local edits still apply then.</summary>
     private readonly ConcurrentDictionary<string, RulesetDocument> _external = new();
@@ -36,8 +39,11 @@ public sealed class RulesetLoader
 
         var result = new Dictionary<string, RuleAction>(StringComparer.OrdinalIgnoreCase);
         var files = new Dictionary<string, FileStamp?>(ProjectScope.PathComparer);
-        var complete = await LoadRecursiveAsync(
-            fullPath, result, enableExternalRulesets, new HashSet<string>(StringComparer.OrdinalIgnoreCase), files);
+
+        // Holds URLs of external rulesets too, and one comparer is enough for both: a URL in two casings is read twice
+        // on Linux, and once on Windows and macOS.
+        var visited = new HashSet<string>(ProjectScope.PathComparer);
+        var complete = await LoadRecursiveAsync(fullPath, result, enableExternalRulesets, visited, files);
         if (!complete && cached is not null)
         {
             Console.Error.WriteLine($"Warning: The rules of {fullPath} stay as they were until all its local rulesets can be read.");

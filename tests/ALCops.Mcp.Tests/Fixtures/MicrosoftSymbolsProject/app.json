@@ -1,0 +1,30 @@
+{
+    "id": "00000000-0000-0000-0000-000000000013",
+    "name": "MicrosoftSymbols",
+    "publisher": "ALCops",
+    "version": "1.0.0.0",
+    "platform": "28.0.48222.0",
+    "application": "28.0.46665.48257",
+    "runtime": "17.0",
+    "target": "Cloud",
+    "features": [
+        "NoImplicitWith"
+    ],
+    "suppressWarnings": [
+        "AA0218"
+    ],
+    "idRanges": [
+        {
+            "from": 50100,
+            "to": 50149
+        }
+    ],
+    "dependencies": [
+        {
+            "id": "8fc50dfb-d338-4fd9-9499-5e44cc8cbf50",
+            "name": "Email - SMTP API",
+            "publisher": "Microsoft",
+            "version": "28.0.46665.48257"
+        }
+    ]
+}

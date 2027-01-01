@@ -175,19 +175,19 @@ public static partial class CompileDiagnosticsParser
             else
             {
                 if (filter.FilePath is not null &&
-                    !d.FilePath.Equals(filter.FilePath, StringComparison.OrdinalIgnoreCase))
+                    !d.FilePath.Equals(filter.FilePath, ProjectScope.PathComparison))
                 {
                     continue;
                 }
 
                 if (filter.FolderPath is not null &&
-                    !d.FilePath.StartsWith(filter.FolderPath + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                    !d.FilePath.StartsWith(filter.FolderPath + Path.DirectorySeparatorChar, ProjectScope.PathComparison))
                 {
                     continue;
                 }
 
                 if (filter.ProjectPath is not null &&
-                    !d.FilePath.StartsWith(filter.ProjectPath + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                    !d.FilePath.StartsWith(filter.ProjectPath + Path.DirectorySeparatorChar, ProjectScope.PathComparison))
                 {
                     continue;
                 }
@@ -208,6 +208,12 @@ public static partial class CompileDiagnosticsParser
         return (result, droppedUnlocated);
     }
 
+    /// <summary>
+    /// The innermost of <paramref name="projectDirectories"/> that holds <paramref name="path"/>, or <c>null</c>.
+    /// Two folders that differ only in case are two projects on Linux, but almcp loads only the first one: it
+    /// de-duplicates <c>--projects</c> ignoring case. Until WP07 compiles in-process, <c>analyze</c> therefore
+    /// has no diagnostics for the second one, and says so when the call is scoped to it (<see cref="NotLoadedWarning"/>).
+    /// </summary>
     public static string? FindContainingProject(string path, IReadOnlyList<string> projectDirectories)
     {
         string? best = null;
@@ -218,8 +224,8 @@ public static partial class CompileDiagnosticsParser
             if (project.Length <= bestLen)
                 continue;
 
-            if (path.Equals(project, StringComparison.OrdinalIgnoreCase) ||
-                path.StartsWith(project + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            if (path.Equals(project, ProjectScope.PathComparison) ||
+                path.StartsWith(project + Path.DirectorySeparatorChar, ProjectScope.PathComparison))
             {
                 best = project;
                 bestLen = project.Length;
@@ -232,6 +238,7 @@ public static partial class CompileDiagnosticsParser
     public static IReadOnlyList<AnalyzeDiagnostic> Sort(IEnumerable<AnalyzeDiagnostic> diagnostics) =>
         diagnostics
             .OrderBy(d => d.FilePath ?? "", StringComparer.OrdinalIgnoreCase)
+            .ThenBy(d => d.FilePath, StringComparer.Ordinal)
             .ThenBy(d => d.Line ?? 0)
             .ThenBy(d => d.Column ?? 0)
             .ThenBy(d => d.Id, StringComparer.Ordinal)
@@ -248,6 +255,25 @@ public static partial class CompileDiagnosticsParser
             warnings.Add($"{droppedUnlocated} diagnostic(s) without a file location were excluded by the scope filter; call analyze without scope arguments to see them.");
 
         return warnings;
+    }
+
+    /// <summary>
+    /// The warning that almcp did not load <paramref name="project"/>, one of <paramref name="projectDirectories"/>,
+    /// because it loaded a folder that differs from it only in case, or <c>null</c> when it did load it. Without it,
+    /// the answer for a project that was never compiled looks like that of a project without diagnostics.
+    /// </summary>
+    public static string? NotLoadedWarning(string project, IReadOnlyList<string> projectDirectories)
+    {
+        // As almcp does with --projects: the first of the entries that are equal ignoring case.
+        var loaded = projectDirectories.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (loaded.Exists(p => ProjectScope.PathComparer.Equals(ProjectScope.Normalize(p), project)))
+            return null;
+
+        var other = loaded.Find(p => ProjectScope.Normalize(p).Equals(project, StringComparison.OrdinalIgnoreCase));
+        return other is null
+            ? null
+            : $"almcp did not load '{project}', so its diagnostics are missing: almcp ignores case in project folders and already has '{other}', " +
+              "which differs from it only in case. Rename one of the two folders, or start the server with only this one.";
     }
 
     public static AnalyzeResult Build(string project, IReadOnlyList<AnalyzeDiagnostic> filteredSorted, int limit, IReadOnlyList<string> warnings)

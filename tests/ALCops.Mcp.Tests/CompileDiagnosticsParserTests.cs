@@ -309,8 +309,8 @@ public sealed class CompileDiagnosticsParserTests
 
     // --- Filter ---
 
-    [Fact]
-    public void Filter_FilePathCaseInsensitive()
+    [CaseSensitivityFact(caseSensitive: false)]
+    public void Filter_FilePathInAnotherCasingMatchesWhereTheFileSystemIgnoresCase()
     {
         var diags = new List<AnalyzeDiagnostic>
         {
@@ -323,6 +323,25 @@ public sealed class CompileDiagnosticsParserTests
 
         Assert.Single(filtered);
         Assert.Equal(@"C:\ws\App\MyPage.al", filtered[0].FilePath);
+    }
+
+    [CaseSensitivityFact(caseSensitive: true)]
+    public void Filter_PathsThatDifferOnlyInCaseAreTwoWhereTheFileSystemIsCaseSensitive()
+    {
+        const string File = "/ws/App/Page.al", OtherFile = "/ws/App/PAGE.al", OtherFolder = "/ws/APP/Page.al";
+        List<AnalyzeDiagnostic> diags =
+            [.. new[] { File, OtherFile, OtherFolder }.Select(f => new AnalyzeDiagnostic(f, 1, 1, "LC0020", "Warning", "msg", "Cop", false))];
+
+        string[] Kept(string? file = null, string? folder = null, string? project = null) =>
+            [.. CompileDiagnosticsParser.Filter(diags, new AnalyzeFilter(file, folder, project, false, null, null, null))
+                .Filtered.Select(d => d.FilePath!)];
+
+        Assert.Equal([File], Kept(file: File));
+        Assert.Equal([OtherFile], Kept(file: OtherFile));
+        Assert.Equal([File, OtherFile], Kept(folder: "/ws/App"));
+        Assert.Equal([OtherFolder], Kept(folder: "/ws/APP"));
+        Assert.Equal([File, OtherFile], Kept(project: "/ws/App"));
+        Assert.Equal([OtherFolder], Kept(project: "/ws/APP"));
     }
 
     [Fact]
@@ -486,6 +505,20 @@ public sealed class CompileDiagnosticsParserTests
     }
 
     [Fact]
+    public void Sort_KeepsFilesThatDifferOnlyInCaseApart()
+    {
+        List<AnalyzeDiagnostic> diags =
+            [.. new[] { ("page.al", 1), ("PAGE.al", 2), ("page.al", 3), ("PAGE.al", 4), ("Other.al", 5) }
+                .Select(d => new AnalyzeDiagnostic(d.Item1, d.Item2, 1, "LC0020", "Warning", "msg", "Cop", false))];
+
+        var sorted = CompileDiagnosticsParser.Sort(diags);
+
+        Assert.Equal(
+            [("Other.al", 5), ("PAGE.al", 2), ("PAGE.al", 4), ("page.al", 1), ("page.al", 3)],
+            sorted.Select(d => (d.FilePath!, d.Line!.Value)));
+    }
+
+    [Fact]
     public void Build_TruncatesAndSummarizes()
     {
         var diags = Enumerable.Range(1, 7).Select(i =>
@@ -602,6 +635,40 @@ public sealed class CompileDiagnosticsParserTests
 
         Assert.Null(CompileDiagnosticsParser.FindContainingProject(file, projects));
     }
+
+    [CaseSensitivityFact(caseSensitive: true)]
+    public void FindContainingProject_FoldersThatDifferOnlyInCaseAreTwoWhereTheFileSystemIsCaseSensitive()
+    {
+        string[] projects = ["/ws/app", "/ws/APP"];
+
+        Assert.Equal("/ws/app", CompileDiagnosticsParser.FindContainingProject("/ws/app/src/X.al", projects));
+        Assert.Equal("/ws/APP", CompileDiagnosticsParser.FindContainingProject("/ws/APP/src/X.al", projects));
+        Assert.Equal("/ws/APP", CompileDiagnosticsParser.FindContainingProject("/ws/APP", projects));
+        Assert.Null(CompileDiagnosticsParser.FindContainingProject("/ws/App/src/X.al", projects));
+    }
+
+    // --- NotLoadedWarning ---
+
+    [CaseSensitivityFact(caseSensitive: true)]
+    public void NotLoadedWarning_NamesTheFolderThatAlmcpLoadedInsteadWhereTheFileSystemIsCaseSensitive()
+    {
+        string[] projects = ["/ws/lib", "/ws/app", "/ws/APP"];
+
+        var warning = CompileDiagnosticsParser.NotLoadedWarning("/ws/APP", projects);
+
+        Assert.NotNull(warning);
+        Assert.Contains("did not load '/ws/APP'", warning);
+        Assert.Contains("'/ws/app'", warning);
+        Assert.Null(CompileDiagnosticsParser.NotLoadedWarning("/ws/app", projects));
+        Assert.Null(CompileDiagnosticsParser.NotLoadedWarning("/ws/lib", projects));
+
+        // almcp compares the entries as they are written, so a trailing separator makes it load both.
+        Assert.Null(CompileDiagnosticsParser.NotLoadedWarning("/ws/APP", ["/ws/app/", "/ws/APP"]));
+    }
+
+    [CaseSensitivityFact(caseSensitive: false)]
+    public void NotLoadedWarning_AnotherCasingIsTheSameFolderWhereTheFileSystemIgnoresCase() =>
+        Assert.Null(CompileDiagnosticsParser.NotLoadedWarning(@"C:\ws\APP", [@"C:\ws\app"]));
 
     // --- BuildWarnings ---
 

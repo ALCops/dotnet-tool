@@ -35,7 +35,7 @@ internal static class ProjectScope
         if (!TryNormalizePath(projectPath, trimTrailingSeparator: true, out var normalized, out invalidMessage, "projectPath"))
             return null;
 
-        if (!knownProjects.Contains(normalized, StringComparer.OrdinalIgnoreCase))
+        if (!knownProjects.Contains(normalized, PathComparer))
         {
             invalidMessage =
                 $"'{projectPath}' is not one of the AL projects this server was started with: " +
@@ -118,12 +118,16 @@ internal static class ProjectScope
     internal static string Normalize(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
 
     /// <summary>
-    /// Compares two project folders after <see cref="Normalize"/>. Two spellings that differ only in case are one
-    /// folder on Windows and macOS, and two folders on Linux. This follows the default of the system, not the
-    /// volume: a case-sensitive macOS volume is not recognized.
+    /// Compares two project folders after <see cref="Normalize"/>, or two full paths of files. Two spellings that
+    /// differ only in case are one path on Windows and macOS, and two paths on Linux. This follows the default of
+    /// the system, not the volume: a case-sensitive macOS volume is not recognized.
     /// </summary>
     internal static StringComparer PathComparer { get; } =
         OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
             ? StringComparer.OrdinalIgnoreCase
             : StringComparer.Ordinal;
+
+    /// <summary>The same rule as <see cref="PathComparer"/>, for methods that take a <see cref="StringComparison"/>.</summary>
+    internal static StringComparison PathComparison { get; } =
+        PathComparer == StringComparer.OrdinalIgnoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 }

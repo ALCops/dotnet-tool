@@ -129,6 +129,9 @@ public sealed class AnalyzeTool
             var compileWarnings = CompileDiagnosticsParser.BuildWarnings(succeeded, raw.Count, filtered.Count, droppedUnlocated);
             warnings.InsertRange(0, compileWarnings);
 
+            if (CompileDiagnosticsParser.NotLoadedWarning(enrichmentProject, config.ProjectDirectories) is string notLoaded)
+                warnings.Insert(0, notLoaded);
+
             var analyzeResult = CompileDiagnosticsParser.Build(enrichmentProject, sorted, limit, warnings);
 
             return ToolResults.Ok(analyzeResult);

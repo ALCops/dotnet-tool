@@ -493,3 +493,7 @@ Microsoft.Dynamics.BusinessCentral.Development.Tools/
 artifacts/
 .serena/
 .claude/settings.local.json
+
+# Business Central packages are never committed (D28): the tests build or download them
+*.app
+.alpackages/

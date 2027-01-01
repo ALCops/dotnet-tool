@@ -248,6 +248,52 @@ public sealed class ProjectSessionRefreshTests : IDisposable
         Assert.Equal(initialCount + 2, session.GetProject().Documents.Count());
     }
 
+    [CaseSensitivityFact(caseSensitive: true)]
+    public async Task FilesThatDifferOnlyInCase_AreTwoDocumentsWhereTheFileSystemIsCaseSensitive()
+    {
+        string lower = Path.Combine(_projectPath, "paged.al"), upper = Path.Combine(_projectPath, "PAGED.al");
+        await File.WriteAllTextAsync(lower, "page 50103 Lower { }");
+        await File.WriteAllTextAsync(upper, "page 50104 Upper { }");
+
+        var session = await _sessionManager.GetOrLoadProjectAsync(_projectPath);
+
+        Assert.Equal("page 50103 Lower { }", await TextAsync(session, lower));
+        Assert.Equal("page 50104 Upper { }", await TextAsync(session, upper));
+        Assert.Equal(session.GetProject().DocumentIds.ToHashSet(), session.FilePathToDocumentId.Values.ToHashSet());
+
+        Assert.Equal(new RefreshSummary(0, 0, 0), await session.RefreshFromDiskAsync());
+
+        await File.WriteAllTextAsync(lower, "page 50103 Lower { } // edited");
+        await File.WriteAllTextAsync(upper, "page 50104 Upper { } // edited");
+
+        Assert.Equal(new RefreshSummary(2, 0, 0), await session.RefreshFromDiskAsync());
+        Assert.Equal("page 50103 Lower { } // edited", await TextAsync(session, lower));
+        Assert.Equal("page 50104 Upper { } // edited", await TextAsync(session, upper));
+    }
+
+    [CaseSensitivityFact(caseSensitive: true)]
+    public async Task AFileThatDiffersOnlyInCase_IsAddedAndRemovedOnItsOwnWhereTheFileSystemIsCaseSensitive()
+    {
+        string original = Path.Combine(_projectPath, "PageB.al"), other = Path.Combine(_projectPath, "pageb.al");
+        var session = await _sessionManager.GetOrLoadProjectAsync(_projectPath);
+        var originalId = session.FilePathToDocumentId[original];
+
+        await File.WriteAllTextAsync(other, "page 50103 Other { }");
+
+        Assert.Equal(new RefreshSummary(0, 1, 0), await session.RefreshFromDiskAsync());
+        Assert.Equal(originalId, session.FilePathToDocumentId[original]);
+        Assert.Equal("page 50103 Other { }", await TextAsync(session, other));
+
+        File.Delete(other);
+
+        Assert.Equal(new RefreshSummary(0, 0, 1), await session.RefreshFromDiskAsync());
+        Assert.Equal(originalId, session.FilePathToDocumentId[original]);
+        Assert.Null(session.GetDocument(other));
+    }
+
+    private static async Task<string?> TextAsync(ProjectSession session, string path) =>
+        session.GetDocument(path) is { } document ? (await document.GetTextAsync()).ToString() : null;
+
     [Fact]
     public async Task StrayTempFile_RemovedOnRefresh_NotAddedAsDocument()
     {

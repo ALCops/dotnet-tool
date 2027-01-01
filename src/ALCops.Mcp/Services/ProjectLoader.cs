@@ -106,7 +106,7 @@ public sealed class ProjectLoader
         var (projectInfo, warnings) = await DescribeProjectAsync(workspace, projectPath, inputs, ct);
         Log(warnings);
 
-        var documents = ImmutableDictionary.CreateBuilder<string, TrackedDocument>(StringComparer.OrdinalIgnoreCase);
+        var documents = ImmutableDictionary.CreateBuilder<string, TrackedDocument>(ProjectScope.PathComparer);
         var documentInfos = new List<DocumentInfo>();
 
         foreach (var alFile in alFiles)

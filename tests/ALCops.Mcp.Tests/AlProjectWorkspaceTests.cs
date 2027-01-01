@@ -1433,7 +1433,7 @@ public sealed class AlProjectWorkspaceTests : IDisposable
 /// not, tell two casings of a path apart. The comparer follows the operating system, so they can differ: on a
 /// case-sensitive macOS volume, for example.
 /// </summary>
-internal sealed class CaseSensitivityFactAttribute : FactAttribute
+internal class CaseSensitivityFactAttribute : FactAttribute
 {
     private static readonly bool IsCaseSensitive = Probe();
 
