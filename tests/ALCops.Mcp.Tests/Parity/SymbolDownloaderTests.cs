@@ -92,6 +92,20 @@ public sealed class SymbolDownloaderTests : IDisposable
         Assert.Empty(FilesIn(Path.Combine(Cache, "1.2.3.4")));
     }
 
+    [Fact]
+    public async Task DownloadAsync_NamesTheFile_WhenAPackageInTheCacheIsDamaged()
+    {
+        var package = Path.Combine(
+            Directory.CreateDirectory(Path.Combine(Cache, "1.2.3.4")).FullName, "Microsoft_Application_1.2.3.4.app");
+        await File.WriteAllTextAsync(package, "damaged");
+
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => DownloadAsync(attempts: 1));
+
+        Assert.Contains(package, failure.Message, StringComparison.Ordinal);
+        Assert.NotNull(failure.InnerException);
+        Assert.Equal(0, _feed.Requests);
+    }
+
     private async Task<string> DownloadAsync(int attempts)
     {
         Directory.CreateDirectory(_root);

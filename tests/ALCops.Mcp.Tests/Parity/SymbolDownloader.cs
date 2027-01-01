@@ -99,10 +99,18 @@ internal sealed class SymbolDownloader : IDisposable
 
     private static List<SymbolReferenceSpecification> ReadPackage(string path)
     {
-        using var stream = File.OpenRead(path);
-        using var reader = NavAppPackageReader.Create(stream);
-        // Every package names the platform, in its lowest version; the one of app.json is known by now.
-        return [.. reader.ReadNavAppManifest().GetAllReferences().Where(r => !r.IsPlatformSymbolReference())];
+        try
+        {
+            using var stream = File.OpenRead(path);
+            using var reader = NavAppPackageReader.Create(stream);
+            // Every package names the platform, in its lowest version; the one of app.json is known by now.
+            return [.. reader.ReadNavAppManifest().GetAllReferences().Where(r => !r.IsPlatformSymbolReference())];
+        }
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException(
+                $"Could not read the symbol package {path}. Delete it to download it again. {ex.Message}", ex);
+        }
     }
 
     private async Task DownloadPackageAsync(SymbolReferenceSpecification package, string path, CancellationToken ct)

@@ -95,7 +95,10 @@ public sealed class ParityTests : IDisposable
     [MicrosoftSymbolsFact]
     public async Task AnAppOnMicrosoftsAppsAgrees()
     {
+        // The five minutes are for the comparison; the download has a limit of its own, or none when CI requires it.
+        _cts.CancelAfter(Timeout.InfiniteTimeSpan);
         var symbols = await ParityPrerequisites.GetMicrosoftSymbolsAsync();
+        _cts.CancelAfter(TimeSpan.FromMinutes(5));
         var project = CopyFixture(ParityPrerequisites.MicrosoftSymbolsFixture);
 
         await AssertParityAsync(project, symbols,

@@ -8,6 +8,18 @@ namespace ALCops.Mcp.Tests.Parity;
 /// <summary>The skip that is decided when the test runs, which xunit 2 does not have itself.</summary>
 public sealed class MicrosoftSymbolsFactTests
 {
+    /// <summary>Xunit finds the discoverer by these two strings; the tests below make the test case themselves.</summary>
+    [Fact]
+    public void TheAttribute_NamesTheDiscoverer()
+    {
+        var discoverer = Assert.Single(
+            typeof(MicrosoftSymbolsFactAttribute).GetCustomAttributesData(),
+            data => data.AttributeType == typeof(XunitTestCaseDiscovererAttribute));
+        var (type, assembly) = (discoverer.ConstructorArguments[0].Value, discoverer.ConstructorArguments[1].Value);
+
+        Assert.Equal(typeof(MicrosoftSymbolsFactDiscoverer), Type.GetType($"{type}, {assembly}"));
+    }
+
     [Fact]
     public async Task ATestWithoutItsSymbols_IsReportedAsSkipped_AndDoesNotRun()
     {
