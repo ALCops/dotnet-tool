@@ -137,7 +137,7 @@ F18 looked at the AL extension. The DevTools package has the same two libraries 
 ### Dependencies
 
 - **The MSB3277 suppression in both project files isn't needed any more** (measured). Without it, 0.9.0-preview.2 gives two warnings at the floor, and 2.5.0 gives none, at the floor and with both newer DevTools versions.
-- **`Microsoft.Extensions.*` becomes a mix** (measured): the SDK raises the abstractions to 11.0.1, while `Microsoft.Extensions.Hosting` 9.0.0 keeps the implementations at 9.0.0. The tests pass with that mix, and with `Microsoft.Extensions.Hosting` 11.0.1 as well (441 passed, 0 failed, 11 skipped).
+- **`Microsoft.Extensions.*` stays a mix** (measured): the abstractions go from 10.0.3 to 11.0.1, while `Microsoft.Extensions.Hosting` 9.0.0 keeps the implementations at 9.0.0. It is a mix before the bump too: the 0.9.0-preview.2 build ships `Logging.Abstractions` and `DependencyInjection.Abstractions` 10.0.3 next to the 9.0.0 implementations, because `ModelContextProtocol.Core` 0.9.0-preview.2 depends on `Logging.Abstractions` 10.0.3. The tests pass with that mix, and with `Microsoft.Extensions.Hosting` 11.0.1 as well (441 passed, 0 failed, 11 skipped).
 
 ## For WP03
 
