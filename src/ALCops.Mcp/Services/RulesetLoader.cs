@@ -20,7 +20,8 @@ public sealed class RulesetLoader
 
         var result = new Dictionary<string, RuleAction>(StringComparer.OrdinalIgnoreCase);
 
-        // Holds URLs of external rulesets too. One comparer is enough: at worst, a URL in two casings is read twice.
+        // Holds URLs of external rulesets too, and one comparer is enough for both: a URL in two casings is read twice
+        // on Linux, and once on Windows and macOS.
         var visited = new HashSet<string>(ProjectScope.PathComparer);
         await LoadRecursiveAsync(fullPath, result, enableExternalRulesets, visited);
         _cache[fullPath] = result;
