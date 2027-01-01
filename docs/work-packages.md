@@ -68,8 +68,8 @@ WP08, WP09, WP10, WP11 -> WP12 packaging and documentation (spike c)
 
 - **Goal:** no preview dependency.
 - **Inputs:** D19, F18, spike d.
-- **Deliverables:** `ModelContextProtocol` on a stable 2.x release; tool registration and schema options adapted.
-- **Acceptance:** the contract snapshots pass unchanged, or every change in `tools/list` is a documented SDK change.
+- **Deliverables:** `ModelContextProtocol` on a stable 2.x release, with the changes that [spike d](reference/spikes/d-mcp-sdk-2.md#for-wp03) lists: `CompileDiagnosticsParser` on `JsonElement`; the native tools listed in order of name; a test that starts the built tool and pins that its own copies of `ModelContextProtocol.Core`, `ModelContextProtocol` and `Microsoft.Extensions.AI.Abstractions` win over those in the DevTools folder (WP10 adds `System.CommandLine` to it); the MSB3277 suppression removed; `Microsoft.Extensions.Hosting` 11.0.1; a snapshot of the server's answer to `tools/list`, with a changelog line for `execution.taskSupport` and the order in it; a changelog line for protocol 2026-07-28, for where `serverInfo.version` is for its clients, and for `initialize` asking for 2026-07-28 or a later version, which now gets error -32022 instead of an answer with 2025-11-25. Tool registration and schema options stay as they are.
+- **Acceptance:** the contract snapshots pass unchanged, or every change in `tools/list` is a documented SDK change or the order by name.
 - **Depends on:** WP02, spike d.
 
 ## WP04. Build parity
@@ -123,25 +123,25 @@ WP08, WP09, WP10, WP11 -> WP12 packaging and documentation (spike c)
 ## WP10. The alcops command
 
 - **Goal:** one command with the MCP server and the code verbs, and the first alpha on NuGet.
-- **Inputs:** D2, D3, D6, D19, D23, D25, D26, D27, R1, R2, R4, R5, R9, R12.
-- **Deliverables:** a System.CommandLine 3.x host; `alcops mcp`, `analyze`, `rules`, `fixes`, `fix` and `fix-all`; `analyze` with positional files, response files, `--severities`, `--analyzers`, `--ruleids` and `--limit` without a default, and files naming their project by the nearest app.json; JSON output identical to the MCP results, on stdout only; `--format text` in the compiler's format; the exit codes of D25; the DevTools resolver registered per subcommand; package ID `ALCops` and command `alcops`; the release workflow (manual dispatch on `main`, alpha only) and the first `ALCops` 1.0.0-alpha on NuGet.
-- **Acceptance:** snapshot tests show each verb's JSON equal to the matching tool's result and pin the option names, the text format and the exit codes; `dotnet tool install -g ALCops` from a local feed works on all three operating systems; `ALCops` 1.0.0-alpha.N is on NuGet.
+- **Inputs:** D2, D3, D6, D19, D23, D25, D26, D27, R1, R2, R4, R5, R9, R12, spike c.
+- **Deliverables:** a System.CommandLine 3.x host; `alcops mcp`, `analyze`, `rules`, `fixes`, `fix` and `fix-all`; `analyze` with positional files, response files, `--severities`, `--analyzers`, `--ruleids` and `--limit` without a default, and files naming their project by the nearest app.json; JSON output identical to the MCP results, on stdout only; `--format text` in the compiler's format; the exit codes of D25; the DevTools resolver registered per subcommand; a launch line that works from any working directory and through `dnx ALCops@<version> --yes -- mcp` ([spike c](reference/spikes/c-agent-launch-environment.md)); package ID `ALCops` and command `alcops`; the release workflow (manual dispatch on `main`, alpha only) and the first `ALCops` 1.0.0-alpha on NuGet.
+- **Acceptance:** snapshot tests show each verb's JSON equal to the matching tool's result and pin the option names, the text format and the exit codes; `dotnet tool install -g ALCops` from a local feed works on all three operating systems; `ALCops` 1.0.0-alpha.N is on NuGet, and `dnx ALCops@<version> --yes -- mcp` starts that version as an MCP server.
 - **Depends on:** WP05, WP06.
 
 ## WP11. detect-tfm and download
 
 - **Goal:** the tool replaces `@alcops/core`'s commands.
-- **Inputs:** D2, D5, D25, F23, spike e.
-- **Deliverables:** the four detectors (`bc-artifact`, `marketplace`, `nuget-devtools`, `compiler-path`) and `download`, ported from `@alcops/core` 0.2.0; both commands run without BC DevTools; JSON output that matches `@alcops/core` where possible, with every difference listed for the migration guide; the exit codes of D25.
-- **Acceptance:** `@alcops/core`'s test cases are ported and pass; both commands work on all three operating systems on a machine without BC DevTools.
+- **Inputs:** D2, D5, D25, D27, F23, [spike e](reference/spikes/e-alcops-core-inventory.md), which is the specification of the port.
+- **Deliverables:** the four detectors (`bc-artifact`, `marketplace`, `nuget-devtools`, `compiler-path`) and `download`, ported from `@alcops/core` 0.2.0; both commands run without BC DevTools; JSON output that matches `@alcops/core` where possible, down to the bytes spike e names; its proposed differences decided one by one at the start, the wrong results of 0.2.0 and the spelling of `--detect-using` and `--detect-from` (D27) first, and the outcome recorded in its list for the migration guide; the exit codes of D25.
+- **Acceptance:** `@alcops/core`'s test cases are ported and pass, adjusted where a decided difference changes the behaviour; both commands work on all three operating systems on a machine without BC DevTools.
 - **Depends on:** WP10, spike e.
 
 ## WP12. Packaging and documentation
 
 - **Goal:** the tool is installable, discoverable and documented.
-- **Inputs:** D3, D7, D18, D20, D23, D25, D27, spike c.
-- **Deliverables:** the package types `DotnetTool` and `McpServer`, with `.mcp/server.json` (`packageArguments`: `mcp`); the release workflow completed for beta and stable (release branches and tags, NuGet trusted publishing, changelog from PR titles); a README Quick Start for GitHub Copilot CLI, Claude Code and Codex, each with Microsoft's server next to ALCops; the pipeline steps for Azure DevOps and GitHub Actions that install .NET 10 and run `alcops download`; `docs/migration.md` for `ALCops.Mcp` and `@alcops/core` users; `docs/host-integration.md`; `docs/compatibility.md` with the policy of D23; AGENTS.md for the new structure.
-- **Acceptance:** a test package on NuGet's integration environment shows the MCP server tab; each Quick Start is verified in its agent; the PATH notes are verified on all three operating systems.
+- **Inputs:** D3, D7, D18, D20, D23, D25, D27, spike c, spike e.
+- **Deliverables:** the package types `DotnetTool` and `McpServer`, with `.mcp/server.json` (`packageArguments`: `mcp`); the release workflow completed for beta and stable (release branches and tags, NuGet trusted publishing, changelog from PR titles); a README Quick Start for GitHub Copilot CLI, Claude Code and Codex, each with Microsoft's server next to ALCops, with the registrations of [spike c](reference/spikes/c-agent-launch-environment.md): the full tool path through the agent's `mcp add` command, the bare name only in shared files, and `dnx ALCops --yes -- mcp` to try the tool without installing it; the pipeline steps for Azure DevOps and GitHub Actions that install .NET 10 and run `alcops download`; `docs/migration.md` for `ALCops.Mcp` and `@alcops/core` users, with a line for every difference in [spike e](reference/spikes/e-alcops-core-inventory.md#differences-for-the-migration-guide)'s list as WP11 decided it; `docs/host-integration.md`; `docs/compatibility.md` with the policy of D23; AGENTS.md for the new structure.
+- **Acceptance:** a test package on NuGet's integration environment shows the MCP server tab; each Quick Start is verified in its agent, the `dnx` line as `dnx ALCops@<version> --yes -- mcp` because there is no stable version yet; the PATH notes are verified on all three operating systems, including what spike c couldn't measure (issue #41).
 - **Depends on:** WP08, WP09, WP10, WP11, spike c.
 
 ## WP13. Release 1.0.0
@@ -149,7 +149,7 @@ WP08, WP09, WP10, WP11 -> WP12 packaging and documentation (spike c)
 - **Goal:** `ALCops` 1.0.0 is out, and the old packages point to it.
 - **Inputs:** D3, D4, D5, D20, D23.
 - **Deliverables:** `ALCops` 1.0.0 on NuGet; `ALCops.Mcp` deprecated with `ALCops` as the alternative; the `ALCops.` prefix reservation requested; `@alcops/core` deprecated on npm with a pointer to `alcops`; `mcp-server` archived; alcops.dev updated.
-- **Acceptance:** installing from nuget.org and every Quick Start work; the deprecation notices show on NuGet and npm.
+- **Acceptance:** installing from nuget.org and every Quick Start work, including `dnx ALCops --yes -- mcp` without a version, which starts 1.0.0; the deprecation notices show on NuGet and npm.
 - **Depends on:** WP12; the azure-devops-extension work below.
 
 ## Related work in other repositories
@@ -163,4 +163,4 @@ WP08, WP09, WP10, WP11 -> WP12 packaging and documentation (spike c)
 | azure-devops-extension | Move `@alcops/core`'s code into the repository and drop the npm dependency (D5). | Before WP13 |
 | npm-package | A last release with a deprecation notice pointing to `alcops`; archive after WP13 (D5). | WP11 |
 | alcops.dev | Pages for the tool. | WP12 |
-| vscode-extension, azure-devops-extension | Possibly consolidate their TypeScript detection and download code (F24; open question 6). | After WP13 |
+| vscode-extension, azure-devops-extension | Possibly consolidate their TypeScript detection and download code (F24; open question 6; compared in [spike e](reference/spikes/e-alcops-core-inventory.md#the-vs-code-extensions-copy-f24)). | After WP13 |

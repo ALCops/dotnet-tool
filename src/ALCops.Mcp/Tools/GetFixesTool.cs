@@ -50,7 +50,8 @@ public sealed class GetFixesTool
             {
                 return ToolErrors.NotFound(reason,
                     ToolErrors.NotFoundMessage(reason, diagnosticId, filePath, line, column),
-                    filePath, diagnosticId);
+                    filePath, diagnosticId,
+                    detail: await DependencyLoadFailures.DescribeAsync(session, reason, cancellationToken));
             }
 
             return ToolResults.Ok(new GetFixesResult(

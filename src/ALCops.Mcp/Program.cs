@@ -1,4 +1,9 @@
+using ALCops.Mcp;
 using ALCops.Mcp.Services;
+
+// Stdout is the JSON-RPC channel, and code in this process writes to Console.Out: the BC compiler prints
+// AL1023 and two stack traces when it cannot read a package. So before anything else, send that to stderr.
+StandardOutputGuard.Install();
 
 // Parse our own CLI args (consumed here, not passed to the host builder).
 var options = ProxyOptions.Parse(args);
@@ -20,5 +25,14 @@ catch (InvalidOperationException ex)
 
 // Host setup is in a separate method to ensure the assembly resolver is registered
 // before JIT compilation encounters types that reference Nav.CodeAnalysis.
-await McpHost.RunAsync(args, toolsLocator, options);
+try
+{
+    await McpHost.RunAsync(args, toolsLocator, options);
+}
+finally
+{
+    // The guard holds a line until it is complete; do not lose the last one.
+    Console.Out.Flush();
+}
+
 return 0;
