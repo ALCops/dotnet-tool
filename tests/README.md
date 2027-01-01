@@ -10,7 +10,7 @@ dotnet test --configuration Release -p:BcDevToolsVersion=30.0.47.38153-beta
 
 Everything in this run is of that version: the DLLs that the tool and the tests are compiled against and run on, `alc` and almcp. The restore that is part of the command downloads the version from NuGet when the packages folder does not have it. Leave out `--no-build` and `--no-restore`: with `--no-build` the property does nothing, and the run uses the version of the last build. The next build without the property goes back to the floor.
 
-What it does not cover is what the CI version matrix tests: a build against the floor that runs on a newer version. An API that the newer version removed is a compile error here and a `MissingMethodException` there. To do what the matrix does, build without the property, copy the three DLLs of the other version over those in the test output, and name its folder (Git Bash, after a restore of that version):
+What it does not cover is what the CI version matrix tests: a build against the floor that runs on a newer version. An API that the newer version removed is a compile error here and a `MissingMethodException` there. To do what the matrix does, build without the property, copy the three DLLs of the other version over those in the test output, and name its folder (Git Bash, after `dotnet restore -p:BcDevToolsVersion=30.0.47.38153-beta`; stop if `cp` fails, because the tests would then run on the floor and can pass):
 
 ```sh
 dotnet build --configuration Release
