@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Reflection;
 using System.Text.Json;
 using ALCops.Mcp.Services;
@@ -181,8 +182,9 @@ public sealed class AlMcpFixture : IAsyncLifetime
     /// <summary>
     /// The restored DevTools folder. Unlike <see cref="TestAnalyzers.ToolsLocator"/> (which points
     /// at the test output, holding only the three Private=true DLLs) this is where almcp itself is.
-    /// The baked path wins when present (local dev); on CI, <c>BCDEVELOPMENTTOOLSPATH</c> is set by
-    /// the workflow and <see cref="BcToolsLocator.ResolveToolsDirectory(string?)"/> picks it up.
+    /// The folder that the test project was built against wins, unless the DLLs in the test output were swapped for
+    /// those of another version and <see cref="BcToolsLocator.ResolveToolsDirectory(string?)"/> finds that one. In the CI
+    /// version matrix it does, through <c>BCDEVELOPMENTTOOLSPATH</c>.
     /// </summary>
     internal static readonly string? BcToolsPath = ResolveBcToolsPath();
 
@@ -200,20 +202,51 @@ public sealed class AlMcpFixture : IAsyncLifetime
 
     private static string? ResolveBcToolsPath()
     {
-        var baked = typeof(AlMcpFixture).Assembly
+        var built = typeof(AlMcpFixture).Assembly
             .GetCustomAttributes<AssemblyMetadataAttribute>()
             .FirstOrDefault(a => a.Key == "BcToolsPath")?.Value;
-        if (!string.IsNullOrEmpty(baked) && Directory.Exists(baked))
-            return baked;
 
+        return ChooseBcToolsPath(built, FindBcToolsPath, AppContext.BaseDirectory);
+    }
+
+    private static string? FindBcToolsPath()
+    {
         try
         {
             return BcToolsLocator.ResolveToolsDirectory();
         }
         catch (InvalidOperationException)
         {
+            // No DevTools besides those of the build.
             return null;
         }
+    }
+
+    /// <summary>
+    /// The first of the two folders that exists and has the compiler version of <paramref name="testOutput"/>, else the
+    /// first that exists. <paramref name="find"/> logs the folder it finds, so it is called only when
+    /// <paramref name="built"/> does not match.
+    /// </summary>
+    internal static string? ChooseBcToolsPath(string? built, Func<string?> find, string testOutput)
+    {
+        var version = CompilerVersion(testOutput);
+        if (Matches(built))
+            return built;
+
+        var found = find();
+        if (Matches(found))
+            return found;
+
+        return new[] { built, found }.FirstOrDefault(Directory.Exists);
+
+        bool Matches(string? folder) => Directory.Exists(folder) && CompilerVersion(folder) == version;
+    }
+
+    /// <summary>The file version of the compiler in <paramref name="folder"/>, null when there is none.</summary>
+    internal static string? CompilerVersion(string folder)
+    {
+        var compiler = Path.Combine(folder, "Microsoft.Dynamics.Nav.CodeAnalysis.dll");
+        return File.Exists(compiler) ? FileVersionInfo.GetVersionInfo(compiler).FileVersion : null;
     }
 
     /// <summary>

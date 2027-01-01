@@ -2,6 +2,25 @@
 
 Run them with `dotnet test --configuration Release`; the build and the BC DevTools are described in [AGENTS.md](../AGENTS.md).
 
+## Another BC DevTools version
+
+```sh
+dotnet test --configuration Release -p:BcDevToolsVersion=30.0.47.38153-beta
+```
+
+Everything in this run is of that version: the DLLs that the tool and the tests are compiled against and run on, `alc` and almcp. The restore that is part of the command downloads the version from NuGet when the packages folder does not have it. Leave out `--no-build` and `--no-restore`: with `--no-build` the property does nothing, and the run uses the version of the last build. The next build without the property goes back to the floor.
+
+What it does not cover is what the CI version matrix tests: a build against the floor that runs on a newer version. An API that the newer version removed is a compile error here and a `MissingMethodException` there. To do what the matrix does, build without the property, copy the three DLLs of the other version over those in the test output, and name its folder (Git Bash, after `dotnet restore -p:BcDevToolsVersion=30.0.47.38153-beta`; stop if `cp` fails, because the tests would then run on the floor and can pass):
+
+```sh
+dotnet build --configuration Release
+tools="$HOME/.nuget/packages/microsoft.dynamics.businesscentral.development.tools/30.0.47.38153-beta/tools/net10.0/any"
+cp "$tools"/Microsoft.Dynamics.Nav.{CodeAnalysis,CodeAnalysis.Workspaces,Analyzers.Common}.dll tests/ALCops.Mcp.Tests/bin/Release/net10.0/
+BCDEVELOPMENTTOOLSPATH="$tools" dotnet test --configuration Release --no-build
+```
+
+`DevToolsFolderTests` fails when `alc` and almcp are of another version than the compiler in the test output, for example after a copy without `BCDEVELOPMENTTOOLSPATH`. To see which version and folder a run uses, add `--filter DevToolsFolderTests --logger "console;verbosity=detailed"`.
+
 ## Snapshot tests
 
 The tool's public contracts ([D23](../docs/adr/0023-five-public-contracts-under-semver-and-the-engine-stays-internal.md)) are pinned with [Verify](https://github.com/VerifyTests/Verify). A snapshot is a `<TestClass>.<TestMethod>.verified.txt` file next to its test, committed to the repository. The shared settings are in `ALCops.Mcp.Tests/VerifySetup.cs`.
