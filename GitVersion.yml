@@ -1,5 +1,6 @@
 # GitVersion 7 structure. GitVersion 6 ignores the keys under "calculation" without an error
-# and computes 0.0.1, so run version 7 or later.
+# and computes wrong versions (0.0.1 until the first release tag, plausible-looking numbers
+# after it), so run version 7 or later.
 workflow: GitHubFlow/v1
 
 calculation:
