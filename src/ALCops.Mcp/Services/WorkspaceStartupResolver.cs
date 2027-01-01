@@ -266,7 +266,7 @@ public sealed class WorkspaceStartupResolver
 
     private static void AddDistinct(List<string> paths, string path)
     {
-        if (!paths.Contains(path, StringComparer.OrdinalIgnoreCase))
+        if (!paths.Contains(path, ProjectScope.PathComparer))
             paths.Add(path);
     }
 
