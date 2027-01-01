@@ -411,8 +411,16 @@ public sealed class AlProjectWorkspaceTests : IDisposable
             CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         await watching.Task;
 
-        await LoadAsync(lastDependency);
-        await done.CancelAsync();
+        try
+        {
+            await LoadAsync(lastDependency);
+        }
+        finally
+        {
+            // Also when the load fails: the loop would keep a core busy for the rest of the test run.
+            await done.CancelAsync();
+            await watcher;
+        }
 
         var states = (await watcher).Append(workspace.CurrentSolution)
             .Select(solution => solution.GetProject(consumer.ProjectId)!)
@@ -445,8 +453,15 @@ public sealed class AlProjectWorkspaceTests : IDisposable
         });
         await refreshing.Task;
 
-        await LoadAsync(lastDependency);
-        await done.CancelAsync();
+        try
+        {
+            await LoadAsync(lastDependency);
+        }
+        finally
+        {
+            await done.CancelAsync();
+            await refresh;
+        }
 
         Assert.Empty((await refresh).Except(consumer.GetProject().DocumentIds));
         Assert.Equal(ManyDependencies, consumer.GetProject().ProjectReferences.Count());
