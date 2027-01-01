@@ -95,7 +95,7 @@ public sealed class CodeFixRunner
 
     /// <summary>
     /// Every document <paramref name="changed"/> changes relative to <paramref name="original"/>, with
-    /// its old and new text, ordered by file path (ordinal, case-insensitive). The only place the
+    /// its old and new text, ordered by file path (ignoring case, then ordinal). The only place the
     /// documents a fix changes are discovered. Returns <c>null</c> when the fix cannot be applied as
     /// file writes: it adds or removes a project or document, renames a document (its file path
     /// changes), or changes a document without a file path or one the session does not track
@@ -142,7 +142,9 @@ public sealed class CodeFixRunner
             }
         }
 
-        return [.. changes.OrderBy(c => c.FilePath, StringComparer.OrdinalIgnoreCase)];
+        return [.. changes
+            .OrderBy(c => c.FilePath, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(c => c.FilePath, StringComparer.Ordinal)];
     }
 
     private enum FixChoiceKind { Chosen, NoFixForEquivalenceKey, Ambiguous }

@@ -238,6 +238,7 @@ public static partial class CompileDiagnosticsParser
     public static IReadOnlyList<AnalyzeDiagnostic> Sort(IEnumerable<AnalyzeDiagnostic> diagnostics) =>
         diagnostics
             .OrderBy(d => d.FilePath ?? "", StringComparer.OrdinalIgnoreCase)
+            .ThenBy(d => d.FilePath, StringComparer.Ordinal)
             .ThenBy(d => d.Line ?? 0)
             .ThenBy(d => d.Column ?? 0)
             .ThenBy(d => d.Id, StringComparer.Ordinal)

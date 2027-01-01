@@ -120,7 +120,7 @@ public sealed class PathCasingFixTests : IDisposable
         var computed = await _runner.ApplyFixAllAsync(session, Rule, FixAllScope.Project, null, null, analyzers);
 
         Assert.Equal(FixAllStatus.Completed, computed.Status);
-        Assert.Equal(2, computed.Changes.Count);
+        Assert.Equal([_upper, _lower], computed.Changes.Select(c => c.FilePath));
         foreach (var path in new[] { _upper, _lower })
         {
             var change = Assert.Single(computed.Changes, c => c.FilePath == path);

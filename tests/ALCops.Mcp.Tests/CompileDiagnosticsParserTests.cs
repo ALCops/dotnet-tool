@@ -505,6 +505,20 @@ public sealed class CompileDiagnosticsParserTests
     }
 
     [Fact]
+    public void Sort_KeepsFilesThatDifferOnlyInCaseApart()
+    {
+        List<AnalyzeDiagnostic> diags =
+            [.. new[] { ("page.al", 1), ("PAGE.al", 2), ("page.al", 3), ("PAGE.al", 4), ("Other.al", 5) }
+                .Select(d => new AnalyzeDiagnostic(d.Item1, d.Item2, 1, "LC0020", "Warning", "msg", "Cop", false))];
+
+        var sorted = CompileDiagnosticsParser.Sort(diags);
+
+        Assert.Equal(
+            [("Other.al", 5), ("PAGE.al", 2), ("PAGE.al", 4), ("page.al", 1), ("page.al", 3)],
+            sorted.Select(d => (d.FilePath!, d.Line!.Value)));
+    }
+
+    [Fact]
     public void Build_TruncatesAndSummarizes()
     {
         var diags = Enumerable.Range(1, 7).Select(i =>
