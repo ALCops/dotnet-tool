@@ -131,16 +131,16 @@ WP08, WP09, WP10, WP11 -> WP12 packaging and documentation (spike c)
 ## WP11. detect-tfm and download
 
 - **Goal:** the tool replaces `@alcops/core`'s commands.
-- **Inputs:** D2, D5, D25, F23, spike e.
-- **Deliverables:** the four detectors (`bc-artifact`, `marketplace`, `nuget-devtools`, `compiler-path`) and `download`, ported from `@alcops/core` 0.2.0; both commands run without BC DevTools; JSON output that matches `@alcops/core` where possible, with every difference listed for the migration guide; the exit codes of D25.
-- **Acceptance:** `@alcops/core`'s test cases are ported and pass; both commands work on all three operating systems on a machine without BC DevTools.
+- **Inputs:** D2, D5, D25, D27, F23, [spike e](reference/spikes/e-alcops-core-inventory.md), which is the specification of the port.
+- **Deliverables:** the four detectors (`bc-artifact`, `marketplace`, `nuget-devtools`, `compiler-path`) and `download`, ported from `@alcops/core` 0.2.0; both commands run without BC DevTools; JSON output that matches `@alcops/core` where possible, down to the bytes spike e names; its proposed differences decided one by one at the start, the wrong results of 0.2.0 and the spelling of `--detect-using` and `--detect-from` (D27) first, and the outcome recorded in its list for the migration guide; the exit codes of D25.
+- **Acceptance:** `@alcops/core`'s test cases are ported and pass, adjusted where a decided difference changes the behaviour; both commands work on all three operating systems on a machine without BC DevTools.
 - **Depends on:** WP10, spike e.
 
 ## WP12. Packaging and documentation
 
 - **Goal:** the tool is installable, discoverable and documented.
-- **Inputs:** D3, D7, D18, D20, D23, D25, D27, spike c.
-- **Deliverables:** the package types `DotnetTool` and `McpServer`, with `.mcp/server.json` (`packageArguments`: `mcp`); the release workflow completed for beta and stable (release branches and tags, NuGet trusted publishing, changelog from PR titles); a README Quick Start for GitHub Copilot CLI, Claude Code and Codex, each with Microsoft's server next to ALCops; the pipeline steps for Azure DevOps and GitHub Actions that install .NET 10 and run `alcops download`; `docs/migration.md` for `ALCops.Mcp` and `@alcops/core` users; `docs/host-integration.md`; `docs/compatibility.md` with the policy of D23; AGENTS.md for the new structure.
+- **Inputs:** D3, D7, D18, D20, D23, D25, D27, spike c, spike e.
+- **Deliverables:** the package types `DotnetTool` and `McpServer`, with `.mcp/server.json` (`packageArguments`: `mcp`); the release workflow completed for beta and stable (release branches and tags, NuGet trusted publishing, changelog from PR titles); a README Quick Start for GitHub Copilot CLI, Claude Code and Codex, each with Microsoft's server next to ALCops; the pipeline steps for Azure DevOps and GitHub Actions that install .NET 10 and run `alcops download`; `docs/migration.md` for `ALCops.Mcp` and `@alcops/core` users, with a line for every difference in [spike e](reference/spikes/e-alcops-core-inventory.md#differences-for-the-migration-guide)'s list as WP11 decided it; `docs/host-integration.md`; `docs/compatibility.md` with the policy of D23; AGENTS.md for the new structure.
 - **Acceptance:** a test package on NuGet's integration environment shows the MCP server tab; each Quick Start is verified in its agent; the PATH notes are verified on all three operating systems.
 - **Depends on:** WP08, WP09, WP10, WP11, spike c.
 
@@ -163,4 +163,4 @@ WP08, WP09, WP10, WP11 -> WP12 packaging and documentation (spike c)
 | azure-devops-extension | Move `@alcops/core`'s code into the repository and drop the npm dependency (D5). | Before WP13 |
 | npm-package | A last release with a deprecation notice pointing to `alcops`; archive after WP13 (D5). | WP11 |
 | alcops.dev | Pages for the tool. | WP12 |
-| vscode-extension, azure-devops-extension | Possibly consolidate their TypeScript detection and download code (F24; open question 6). | After WP13 |
+| vscode-extension, azure-devops-extension | Possibly consolidate their TypeScript detection and download code (F24; open question 6; compared in [spike e](reference/spikes/e-alcops-core-inventory.md#the-vs-code-extensions-copy-f24)). | After WP13 |
