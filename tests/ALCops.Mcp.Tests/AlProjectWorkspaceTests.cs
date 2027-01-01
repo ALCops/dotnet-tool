@@ -867,6 +867,38 @@ public sealed class AlProjectWorkspaceTests : IDisposable
         Assert.Empty(await DiagnosticsAsync(middle));
     }
 
+    /// <summary>
+    /// The gate covers the second reference manager too. This pins a behavior of 30.x: a project with a project
+    /// reference gets the symbols of its packages there from a second manager, which knows the loaded projects, and
+    /// asking for load errors does not load that one. The lookup across modules after the load loop of
+    /// <see cref="AlProjectWorkspace.GetCompilationAsync"/> does. Without it, the second manager loads on first use,
+    /// outside the gate, and finds the package that came back after the gate was released: AL0133 at (8,28) instead
+    /// of AL0185. On 18.x the symbols come from the manager that the load errors load, so the test passes there
+    /// without the lookup too.
+    /// </summary>
+    [AlCompilerFact]
+    public async Task TheLookupAfterTheLoadLoop_LoadsTheSecondReferenceManagerInsideTheGate()
+    {
+        var dependencyPath = CopyFixture("Dependency");
+        var consumerPath = await CreateConsumerOfAPackageThatUsesAsync(dependencyPath, UseTheTable);
+        var package = Path.Combine(consumerPath, ".alpackages", "middle.app");
+        var elsewhere = Path.Combine(_root, "middle.app");
+        File.Move(package, elsewhere);
+
+        var dependency = await LoadAsync(dependencyPath);
+        var consumer = await LoadAsync(consumerPath);
+        AssertReferences(consumer, projects: [dependency], symbols: ["DependencyPropagator"]);
+        var compilation = await consumer.GetCompilationAsync(_cts.Token);
+        File.Move(elsewhere, package);
+
+        Assert.Equal(
+            [
+                new("", 0, 0, "error", "AL1022"),
+                new("DependencyUserCaller.al", 6, 25, "error", "AL0185"),
+            ],
+            ReportedDiagnostic.From(consumerPath, compilation.GetDiagnostics(_cts.Token)));
+    }
+
     // --- One workspace ---------------------------------------------------------------------------
 
     [Fact]
