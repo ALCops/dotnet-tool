@@ -111,7 +111,7 @@ public sealed class ProjectLoader
         foreach (var diagnostic in diagnostics.Where(d => d.Severity >= DiagnosticSeverity.Warning))
             Console.Error.WriteLine($"Warning: {appJsonPath}: {diagnostic.Id}: {diagnostic.GetMessage()}");
 
-        var documents = ImmutableDictionary.CreateBuilder<string, TrackedDocument>(StringComparer.OrdinalIgnoreCase);
+        var documents = ImmutableDictionary.CreateBuilder<string, TrackedDocument>(ProjectScope.PathComparer);
         var documentInfos = new List<DocumentInfo>();
 
         foreach (var alFile in alFiles)

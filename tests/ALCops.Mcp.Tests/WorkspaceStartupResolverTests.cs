@@ -112,6 +112,15 @@ public sealed class WorkspaceStartupResolverTests : IDisposable
         Assert.Equal(real, config.PrimaryProject);
     }
 
+    [CaseSensitivityFact(caseSensitive: true)]
+    public void ExplicitProjects_ThatDifferOnlyInCase_AreBothKeptWhereTheFileSystemIsCaseSensitive()
+    {
+        var lower = CreateProject("app");
+        var upper = CreateProject("APP");
+
+        Assert.Equal([lower, upper], CreateResolver(lower, upper).Config.ProjectDirectories);
+    }
+
     [Fact]
     public void BuildAlMcpArgs_PassesAnalyzersAndRulesetFromProjectConfig()
     {
