@@ -277,7 +277,7 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
 
             // Asking for the load errors of a project loads its own packages. The shared loader keeps what the first
             // project finds or misses, so the order decides what the others get (F13). This is the order in which almcp
-            // compiles the projects. A lookup in the project that is asked for would start with its dependencies (#142).
+            // compiles the projects (D30). A lookup in the project asked for would start with its dependencies (#142).
             // The loads cannot be cancelled and are not repeated, so what they reported is recorded before the token counts.
             foreach (var loaded in WithLoadedDependencies(project))
             {

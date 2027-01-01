@@ -1180,7 +1180,7 @@ public sealed class AlProjectWorkspaceTests : IDisposable
             today: [TableOfThePackage],
             await DiagnosticsAsync(consumer),
             parity: "no diagnostic, because the package cache of the consumer is complete. But almcp 30.x reports this " +
-                "AL0133 too in this load order, which is the order it compiles in, and the tool does the same until #152 decides which host to follow.",
+                "AL0133 too in this load order, which is the order it compiles in, and the tool does the same (D30).",
             issue: "F13");
     }
 
@@ -1267,7 +1267,7 @@ public sealed class AlProjectWorkspaceTests : IDisposable
             today: s_withoutThePropagatedDependency,
             await DiagnosticsAsync(dependency),
             parity: "no diagnostic, because the package cache of the project is complete. But almcp 30.x reports these " +
-                "errors too in this load order, which is the order it compiles in, and the tool does the same until #152 decides which host to follow.");
+                "errors too in this load order, which is the order it compiles in, and the tool does the same (D30).");
         Assert.Equal([new("", 0, 0, "error", "AL1021")], await DiagnosticsAsync(consumer));
     }
 
@@ -1329,7 +1329,7 @@ public sealed class AlProjectWorkspaceTests : IDisposable
             today: [ProcedureOfTheNewerVersion],
             await DiagnosticsAsync(dependency),
             parity: "no diagnostic, because the project's own package cache has the version with the procedure. But almcp " +
-                "30.x reports this AL0132 too in this load order, which is the order it compiles in, and the tool does the same until #152 decides which host to follow.");
+                "30.x reports this AL0132 too in this load order, which is the order it compiles in, and the tool does the same (D30).");
         Assert.Empty(await DiagnosticsAsync(consumer));
     }
 
