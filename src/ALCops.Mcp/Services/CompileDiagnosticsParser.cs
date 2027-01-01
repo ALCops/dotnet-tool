@@ -212,7 +212,7 @@ public static partial class CompileDiagnosticsParser
     /// The innermost of <paramref name="projectDirectories"/> that holds <paramref name="path"/>, or <c>null</c>.
     /// Two folders that differ only in case are two projects on Linux, but almcp loads only the first one: it
     /// de-duplicates <c>--projects</c> ignoring case. Until WP07 compiles in-process, <c>analyze</c> therefore
-    /// has no diagnostics for the second one, and says so (<see cref="NotLoadedWarning"/>).
+    /// has no diagnostics for the second one, and says so when the call is scoped to it (<see cref="NotLoadedWarning"/>).
     /// </summary>
     public static string? FindContainingProject(string path, IReadOnlyList<string> projectDirectories)
     {
