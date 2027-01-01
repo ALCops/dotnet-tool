@@ -1069,6 +1069,81 @@ public sealed class AlProjectWorkspaceTests : IDisposable
             parity: $"[{missingProcedure}], because version 1.0 in the project's own package cache lacks the procedure.");
     }
 
+    /// <summary>
+    /// A loaded dependency propagates its dependencies and has no packages. What it cannot find is then missing in the
+    /// consumer too, although the consumer has that package in its own cache: with a project reference the compiler
+    /// looks up the packages of the dependency first, for the same app ID and minimum version. So here the order of
+    /// the loads does not matter. <c>al compile</c> of the consumer is clean. The list is the same on 18.x and 30.x, and
+    /// almcp 30.0.47 has the same errors (with AL1045 for the missing folder). #123 owns it.
+    /// </summary>
+    [AlCompilerTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Today_APropagatingDependencyWithoutPackages_HidesThePackageOfTheConsumer(bool dependencyFirst)
+    {
+        var (dependencyPath, consumerPath) = await CreateDependencyWithoutPackagesAsync(propagateDependencies: true);
+
+        var first = await LoadAsync(dependencyFirst ? dependencyPath : consumerPath);
+        var second = await LoadAsync(dependencyFirst ? consumerPath : dependencyPath);
+        var (dependency, consumer) = dependencyFirst ? (first, second) : (second, first);
+
+        AssertReferences(consumer, projects: [dependency], symbols: ["Dependency"]);
+        AssertGap(
+            today:
+            [
+                new("", 0, 0, "error", "AL1021"),
+                new("ConsumerMgt.al", 5, 26, "error", "AL0185"),
+                new("ConsumerMgt.al", 6, 24, "error", "AL0185"),
+                new("ConsumerTableExt.al", 1, 51, "error", "AL0247"),
+                new("DependencyUserCaller.al", 5, 26, "error", "AL0185"),
+            ],
+            await DiagnosticsAsync(consumer),
+            parity: "no diagnostic, because the package cache of the consumer is complete.");
+
+        // The failure of the dependency also counts as the consumer's own, without a project name.
+        const string Failure = "AL1021: The package cache path has not been specified.";
+        Assert.Equal(
+            [Failure, $"{Failure} (in DependencyPropagator, {dependencyPath})"],
+            consumer.Workspace.GetLoadFailures(consumer.ProjectId));
+    }
+
+    /// <summary>
+    /// The control for the test above: without propagation the consumer keeps its package. What is left is AL0133,
+    /// on 18.x and 30.x, because the dependency does not find the table in its own signature. That is not the limit
+    /// of F31: the lookup in <see cref="AlProjectWorkspace.GetCompilationAsync"/> loads the packages of the dependency
+    /// before those of the consumer. almcp 30.0.47 has no such lookup, and is clean when it compiles the consumer first.
+    /// </summary>
+    [AlCompilerTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ADependencyWithoutPackagesThatDoesNotPropagate_LeavesTheConsumerItsPackage(bool dependencyFirst)
+    {
+        var (dependencyPath, consumerPath) = await CreateDependencyWithoutPackagesAsync(propagateDependencies: false);
+
+        await LoadAsync(dependencyFirst ? dependencyPath : consumerPath);
+        await LoadAsync(dependencyFirst ? consumerPath : dependencyPath);
+
+        Assert.Equal([TableOfThePackage], await DiagnosticsAsync(await LoadAsync(consumerPath)));
+    }
+
+    /// <summary>
+    /// The other control: a consumer that was compiled before the dependency was loaded keeps its package, and the
+    /// dependency gets it too, as almcp 30.0.47 does. So the outcome still depends on which call came first.
+    /// </summary>
+    [AlCompilerFact]
+    public async Task AConsumerCompiledBeforeAPropagatingDependencyLoads_KeepsItsPackage()
+    {
+        var (dependencyPath, consumerPath) = await CreateDependencyWithoutPackagesAsync(propagateDependencies: true);
+
+        var consumer = await LoadAsync(consumerPath);
+        Assert.Empty(await DiagnosticsAsync(consumer));
+        var dependency = await LoadAsync(dependencyPath);
+
+        AssertReferences(consumer, projects: [dependency], symbols: ["Dependency"]);
+        Assert.Empty(await DiagnosticsAsync(consumer));
+        Assert.Empty(await DiagnosticsAsync(dependency));
+    }
+
     // --- Plumbing --------------------------------------------------------------------------------
 
     private static readonly ReportedDiagnostic ObsoleteCall = new("SuppressWarnings.al", 7, 26, "warning", "AL0432");
@@ -1242,26 +1317,12 @@ public sealed class AlProjectWorkspaceTests : IDisposable
 
     /// <summary>
     /// <c>DependencyConsumer</c> with <paramref name="statement"/>, which calls a package that uses
-    /// <paramref name="dependency"/> in its signatures and does not propagate it. The packages of both are in
-    /// the package cache.
+    /// <paramref name="dependency"/> in its signatures. The packages of both are in the package cache.
     /// </summary>
-    private async Task<string> CreateConsumerOfAPackageThatUsesAsync(string dependency, string statement)
+    private async Task<string> CreateConsumerOfAPackageThatUsesAsync(
+        string dependency, string statement, bool propagateDependencies = false)
     {
-        var middle = CopyFixture("DependencyPropagator");
-        TestAnalyzers.SetAppJson(middle, "propagateDependencies", "false");
-        await File.WriteAllTextAsync(Path.Combine(middle, "DependencyUser.al"), """
-            codeunit 50301 "Dependency User"
-            {
-                procedure Use(var DependencyTable: Record "Dependency Table")
-                begin
-                end;
-
-                procedure GetMgt(): Codeunit "Dependency Mgt."
-                begin
-                end;
-            }
-            """, _cts.Token);
-
+        var middle = await CreateDependencyUserAsync(propagateDependencies);
         var consumer = CopyFixture("DependencyConsumer");
         TestAnalyzers.SetAppJson(consumer, "dependencies",
             $"[{DependencyOn("00000000-0000-0000-0000-000000000006", "Dependency")}, " +
@@ -1283,6 +1344,38 @@ public sealed class AlProjectWorkspaceTests : IDisposable
         await BuildPackageAsync(dependency, consumer);
         await BuildPackageAsync(middle, consumer, "middle.app");
         return consumer;
+    }
+
+    /// <summary>
+    /// A project without packages, and a consumer that depends on it and on <c>Dependency</c>, as the project does. The
+    /// consumer's cache has the packages of both, so it compiles without errors on its own, as for <c>al compile</c>.
+    /// </summary>
+    private async Task<(string Dependency, string Consumer)> CreateDependencyWithoutPackagesAsync(bool propagateDependencies)
+    {
+        var consumer = await CreateConsumerOfAPackageThatUsesAsync(CopyFixture("Dependency"), UseTheTable, propagateDependencies);
+        await AssertAloneAgreesAsync(consumer, []);
+        return (await CreateDependencyUserAsync(propagateDependencies), consumer);
+    }
+
+    /// <summary><c>DependencyPropagator</c> with the types of <c>Dependency</c> in its signatures, and without packages.</summary>
+    private async Task<string> CreateDependencyUserAsync(bool propagateDependencies)
+    {
+        var user = CopyFixture("DependencyPropagator");
+        TestAnalyzers.SetAppJson(user, "propagateDependencies", propagateDependencies ? "true" : "false");
+        await File.WriteAllTextAsync(Path.Combine(user, "DependencyUser.al"), """
+            codeunit 50301 "Dependency User"
+            {
+                procedure Use(var DependencyTable: Record "Dependency Table")
+                begin
+                end;
+
+                procedure GetMgt(): Codeunit "Dependency Mgt."
+                begin
+                end;
+            }
+            """, _cts.Token);
+
+        return user;
     }
 
     /// <summary>
