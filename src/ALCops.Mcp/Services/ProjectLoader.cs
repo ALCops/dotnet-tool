@@ -103,7 +103,9 @@ public sealed class ProjectLoader
         if (alFiles.Length == 0)
             throw new InvalidOperationException($"No .al files found in {projectPath}");
 
-        var projectInfo = await DescribeProjectAsync(workspace, projectPath, inputs, ct);
+        var (projectInfo, warnings) = await DescribeProjectAsync(workspace, projectPath, inputs, ct);
+        Log(warnings);
+
         var documents = ImmutableDictionary.CreateBuilder<string, TrackedDocument>(StringComparer.OrdinalIgnoreCase);
         var documentInfos = new List<DocumentInfo>();
 
@@ -140,9 +142,12 @@ public sealed class ProjectLoader
         if (changes.Count > 0)
         {
             inputs.ThrowIfBrokenSince(session.Inputs);
-            var projectInfo = await DescribeProjectAsync(session.Workspace, session.ProjectPath, inputs, ct);
+            var (projectInfo, warnings) = await DescribeProjectAsync(session.Workspace, session.ProjectPath, inputs, ct);
             await session.Workspace.ReloadProjectAsync(
                 session.ProjectId, projectInfo, inputs.PackagesChangedSince(session.Inputs), ct);
+
+            // Not before: a reload that is refused is tried again by every call.
+            Log(warnings);
             Console.Error.WriteLine($"Reloaded {session.ProjectPath}: changed {string.Join(", ", changes)}.");
         }
 
@@ -150,29 +155,49 @@ public sealed class ProjectLoader
         return changes.Count > 0;
     }
 
-    /// <summary>The project as app.json and the config declare it, without documents and without adding it.</summary>
-    private static async Task<ProjectInfo> DescribeProjectAsync(
+    /// <summary>
+    /// The project as app.json and the config declare it, without documents and without adding it, and what is wrong with
+    /// those, for the log.
+    /// </summary>
+    private static async Task<(ProjectInfo Project, IReadOnlyList<string> Warnings)> DescribeProjectAsync(
         AlProjectWorkspace workspace, string projectPath, ProjectInputs inputs, CancellationToken ct)
     {
         var appJsonPath = Path.Combine(projectPath, "app.json");
         var appJson = await ReadAppJsonAsync(appJsonPath, ct);
+        var warnings = new List<string>();
 
         if (inputs.SettingsProblem is { } problem)
         {
-            Console.Error.WriteLine(
-                $"Warning: Failed to read al.packageCachePath and al.assemblyProbingPaths from " +
+            warnings.Add(
+                $"Failed to read al.packageCachePath and al.assemblyProbingPaths from " +
                 $"{ProjectAnalyzerResolver.GetVsCodeSettingsPath(projectPath)}: {problem}");
+        }
+
+        var packageCachePaths = inputs.PackageCachePaths.Where(Directory.Exists).ToList();
+        if (packageCachePaths.Count == 0)
+        {
+            // Not fatal — syntax-level cops still run — but symbol-dependent diagnostics will be
+            // missing and this is the first place to look when get_fixes finds nothing.
+            warnings.Add(
+                $"No package cache found for {projectPath} (looked in: {string.Join("; ", inputs.PackageCachePaths)}). " +
+                "Compilation will lack symbols; run al_downloadsymbols or check al.packageCachePath.");
         }
 
         var diagnostics = new List<Diagnostic>();
         var projectInfo = workspace.CreateProject(
-            projectPath, appJson, inputs.Props, FindPackageCachePaths(projectPath, inputs.PackageCachePaths),
-            inputs.AssemblyProbingPaths, diagnostics);
+            projectPath, appJson, inputs.Props, packageCachePaths, inputs.AssemblyProbingPaths, diagnostics);
 
-        foreach (var diagnostic in diagnostics.Where(d => d.Severity >= DiagnosticSeverity.Warning))
-            Console.Error.WriteLine($"Warning: {appJsonPath}: {diagnostic.Id}: {diagnostic.GetMessage()}");
+        warnings.AddRange(diagnostics
+            .Where(d => d.Severity >= DiagnosticSeverity.Warning)
+            .Select(d => $"{appJsonPath}: {d.Id}: {d.GetMessage()}"));
 
-        return projectInfo;
+        return (projectInfo, warnings);
+    }
+
+    private static void Log(IReadOnlyList<string> warnings)
+    {
+        foreach (var warning in warnings)
+            Console.Error.WriteLine($"Warning: {warning}");
     }
 
     /// <summary>
@@ -192,22 +217,5 @@ public sealed class ProjectLoader
         {
             throw new JsonException($"{appJsonPath} is not valid JSON: {ex.Message}", ex);
         }
-    }
-
-    /// <summary>The folders of <see cref="ProjectInputs.PackageCachePaths"/> that exist.</summary>
-    private static List<string> FindPackageCachePaths(string projectPath, IReadOnlyList<string> candidates)
-    {
-        var packagePaths = candidates.Where(Directory.Exists).ToList();
-
-        if (packagePaths.Count == 0)
-        {
-            // Not fatal — syntax-level cops still run — but symbol-dependent diagnostics will be
-            // missing and this is the first place to look when get_fixes finds nothing.
-            Console.Error.WriteLine(
-                $"Warning: No package cache found for {projectPath} (looked in: {string.Join("; ", candidates)}). " +
-                "Compilation will lack symbols; run al_downloadsymbols or check al.packageCachePath.");
-        }
-
-        return packagePaths;
     }
 }

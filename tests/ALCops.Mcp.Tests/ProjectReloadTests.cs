@@ -890,7 +890,10 @@ public sealed class ProjectReloadTests : IDisposable
             $"Reloaded {project}: changed app.json, {Path.Combine(".vscode", "settings.json")}, package cache.", line);
     }
 
-    /// <summary>The failures do not end by themselves, and every call for another project meets them again.</summary>
+    /// <summary>
+    /// The failures do not end by themselves, and every call for another project meets them again. What is wrong with a
+    /// project that is still refused is not repeated either. It is logged again when the project is reloaded.
+    /// </summary>
     [AlMcpFact]
     public async Task BuiltTool_LogsALastingFailureOnce()
     {
@@ -910,17 +913,31 @@ public sealed class ProjectReloadTests : IDisposable
             [
                 Request(moved, first), Request(broken, "Features.al"),
                 Request(project, "PageA.al"), Request(project, "PageA.al"), Request(project, "PageA.al"),
+                Request(project, "PageA.al"),
             ],
             beforeRequest: number =>
             {
                 if (number == 4)
+                {
                     Directory.Delete(moved, recursive: true);
+                    TestAnalyzers.SetAppJson(broken, "id", "\"00000000-0000-0000-0000-000000000004\""); // of project
+                }
+                else if (number == 6)
+                {
+                    TestAnalyzers.SetAppJson(broken, "id", "\"00000000-0000-0000-0000-000000000099\"");
+                }
             });
 
         var lines = run.StandardError.Split('\n', StringSplitOptions.TrimEntries);
         Assert.Single(lines, line => line.StartsWith($"Warning: could not reload {moved}", StringComparison.Ordinal));
-        Assert.Single(lines, line =>
-            line.Contains(settings, StringComparison.Ordinal) && line.Contains("al.packageCachePath", StringComparison.Ordinal));
+        Assert.Single(lines, line => line.StartsWith($"Warning: could not reload {broken}", StringComparison.Ordinal));
+        Assert.Single(lines, $"Reloaded {broken}: changed app.json.");
+
+        // By the load and by the reload that succeeds.
+        Assert.Equal(2, lines.Count(line =>
+            line.Contains(settings, StringComparison.Ordinal) && line.Contains("al.packageCachePath", StringComparison.Ordinal)));
+        Assert.Equal(2, lines.Count(line =>
+            line.StartsWith($"Warning: No package cache found for {broken}", StringComparison.Ordinal)));
     }
 
     // --- Plumbing --------------------------------------------------------------------------------
