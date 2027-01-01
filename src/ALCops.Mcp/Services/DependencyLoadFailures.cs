@@ -38,19 +38,13 @@ internal static class DependencyLoadFailures
     private const int MaxListed = 5;
 
     /// <summary>
-    /// What the compiler reported while it loaded the references of <paramref name="compilation"/>, each error once: it
-    /// reports a problem with the package cache again for every dependency. Later compilations have the same errors.
+    /// What the compiler reported while it loaded the references of <paramref name="compilation"/>, equal errors once:
+    /// it reports a problem with the package cache again for every dependency. Later compilations have the same errors.
+    /// Takes no cancellation token, because the compiler returns an incomplete list when it is cancelled.
     /// </summary>
-    public static ImmutableArray<Diagnostic> Reported(Compilation compilation, CancellationToken ct)
-    {
+    public static ImmutableArray<Diagnostic> Reported(Compilation compilation) =>
         // The cheapest public way to what the compiler's reference loader reported; the parsing is done already.
-        var diagnostics = compilation.GetParseDiagnostics(ct);
-
-        // The compiler returns an incomplete list when it is cancelled.
-        ct.ThrowIfCancellationRequested();
-
-        return [.. diagnostics.Where(d => Ids.Contains(d.Id)).Distinct()];
-    }
+        [.. compilation.GetParseDiagnostics(CancellationToken.None).Where(d => Ids.Contains(d.Id)).Distinct()];
 
     /// <summary>
     /// The errors of <paramref name="reported"/> that are about a dependency, as <c>ID: text</c>, each on one line

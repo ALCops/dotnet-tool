@@ -1,5 +1,6 @@
 using System.Security.AccessControl;
 using System.Security.Principal;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using ALCops.Mcp.Models;
@@ -112,6 +113,33 @@ public sealed class DependencyLoadFailureTests : IDisposable
             await GetFixesAsync(project, "ConsumerMgt.al", UseValidate, 8, 25), "NoDiagnosticAtPosition"));
     }
 
+    /// <summary>
+    /// The compiler cannot be cancelled while it loads the references, and does not load them again for the next call.
+    /// It prints when it cannot open the package, and that is the moment of the cancellation here.
+    /// </summary>
+    [AlCompilerFact]
+    public async Task GetFixes_CancelledDuringTheLoadAndPackageMoved_NamesItInDetail()
+    {
+        var project = CopyFixture("DependencyConsumer");
+        var package = await BuildPackageAsync("Dependency", Path.Combine(CreatePackageCache(project), PackageName));
+        await StandardOutputGuardTests.DamageSymbolsAsync(package);
+        var session = await _sessions.GetOrLoadProjectAsync(project, _cts.Token);
+
+        using (var cancelled = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token))
+        {
+            using var _ = CallbackOnOutput.Install(cancelled.Cancel);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(
+                async () => await session.GetCompilationAsync(cancelled.Token));
+        }
+
+        File.Move(package, package + ".moved");
+
+        var line = Assert.Single(DetailLines(
+            await GetFixesAsync(project, "ConsumerMgt.al", UseValidate, 8, 25), "NoDiagnosticAtPosition"));
+        Assert.StartsWith("AL1023: ", line, StringComparison.Ordinal);
+        Assert.Contains(PackageName, line, StringComparison.Ordinal);
+    }
+
     /// <summary>The compiler has the same AL1023 for a folder that it cannot list: the cause of the AL1022.</summary>
     [Fact]
     public async Task GetFixes_UnreadablePackageCache_NamesTheFolderAndTheDependency()
@@ -193,6 +221,27 @@ public sealed class DependencyLoadFailureTests : IDisposable
         Assert.StartsWith("AL1021: ", Assert.Single(DetailLines(result, "NoDiagnosticAtPosition")), StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// The compiler reports removed package caches once per dependency too, and names them. With more than one folder
+    /// those errors have the same text without being equal.
+    /// </summary>
+    [Fact]
+    public async Task Detail_ListsTheSameFailureOnce_ForRemovedPackageCaches()
+    {
+        var project = CopyFixture("DependencyConsumer");
+        SetDependencies(project, 7);
+        var packageCaches = new[] { CreateFolder("first"), CreateFolder("second") };
+        SetPackageCachePaths(project, packageCaches);
+        _ = await _sessions.GetOrLoadProjectAsync(project, _cts.Token);
+        Assert.All(packageCaches, Directory.Delete);
+
+        var result = await GetFixesAsync(project, "ConsumerMgt.al", UseValidate, 8, 25);
+
+        var line = Assert.Single(DetailLines(result, "NoDiagnosticAtPosition"));
+        Assert.StartsWith("AL1045: ", line, StringComparison.Ordinal);
+        Assert.All(packageCaches, folder => Assert.Contains(folder, line, StringComparison.Ordinal));
+    }
+
     [Theory]
     [InlineData(5, 5, "AL1022: ")]
     [InlineData(7, 6, "(2 more)")]
@@ -219,27 +268,6 @@ public sealed class DependencyLoadFailureTests : IDisposable
         SetDependencies(project, 1);
 
         AssertNoDetail(await GetFixesAsync(project, file, "LC0020", line, 17), reason);
-    }
-
-    /// <summary>
-    /// The compiler reports removed package caches once per dependency too, and names them. With more than one folder
-    /// those errors have the same text without being equal.
-    /// </summary>
-    [Fact]
-    public async Task Detail_ListsTheSameFailureOnce_ForRemovedPackageCaches()
-    {
-        var project = CopyFixture("DependencyConsumer");
-        SetDependencies(project, 7);
-        var packageCaches = new[] { CreateFolder("first"), CreateFolder("second") };
-        SetPackageCachePaths(project, packageCaches);
-        _ = await _sessions.GetOrLoadProjectAsync(project, _cts.Token);
-        Assert.All(packageCaches, Directory.Delete);
-
-        var result = await GetFixesAsync(project, "ConsumerMgt.al", UseValidate, 8, 25);
-
-        var line = Assert.Single(DetailLines(result, "NoDiagnosticAtPosition"));
-        Assert.StartsWith("AL1045: ", line, StringComparison.Ordinal);
-        Assert.All(packageCaches, folder => Assert.Contains(folder, line, StringComparison.Ordinal));
     }
 
     /// <summary>The package cache has nothing to do with these answers, and they come before any compilation.</summary>
@@ -440,6 +468,43 @@ public sealed class DependencyLoadFailureTests : IDisposable
         }
 
         return undo;
+    }
+
+    /// <summary>
+    /// Runs a callback when something is written to <see cref="Console.Out"/> in the async flow that installed it, and
+    /// passes everything on. Other tests run at the same time, and their output must not trigger it.
+    /// </summary>
+    private sealed class CallbackOnOutput(TextWriter inner) : TextWriter
+    {
+        private static readonly AsyncLocal<Action?> _callback = new();
+
+        public override Encoding Encoding => inner.Encoding;
+
+        public static Undo Install(Action callback)
+        {
+            var original = Console.Out;
+            _callback.Value = callback;
+            Console.SetOut(new CallbackOnOutput(original));
+            return new Undo(() =>
+            {
+                Console.SetOut(original);
+                _callback.Value = null;
+            });
+        }
+
+        public override void Write(char value)
+        {
+            inner.Write(value);
+            _callback.Value?.Invoke();
+        }
+
+        public override void Write(char[] buffer, int index, int count)
+        {
+            inner.Write(buffer, index, count);
+            _callback.Value?.Invoke();
+        }
+
+        public override void Flush() => inner.Flush();
     }
 
     private sealed class Undo(Action action) : IDisposable

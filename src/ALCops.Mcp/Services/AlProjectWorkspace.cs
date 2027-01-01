@@ -112,7 +112,10 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
 
             // Any lookup across modules loads the references; the name does not have to exist.
             _ = compilation.GetApplicationObjectTypeSymbolsByNameAcrossModulesAndNamespaces(SymbolKind.Table, "");
-            RecordLoadFailures(project, compilation, ct);
+
+            // That load cannot be cancelled and is not repeated, so what it reported is recorded before the token counts.
+            RecordLoadFailures(project, compilation);
+            ct.ThrowIfCancellationRequested();
             return compilation;
         }
         finally
@@ -132,9 +135,9 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
     /// Decides and logs once per load what failed. A later compilation has the errors of the load it reuses, and the
     /// files can have changed since; other errors mean that the references were loaded again.
     /// </summary>
-    private void RecordLoadFailures(Project project, Compilation compilation, CancellationToken ct)
+    private void RecordLoadFailures(Project project, Compilation compilation)
     {
-        var reported = DependencyLoadFailures.Reported(compilation, ct);
+        var reported = DependencyLoadFailures.Reported(compilation);
         if (_loadFailures.TryGetValue(project.Id, out var recorded) && recorded.Reported.SequenceEqual(reported))
             return;
 
