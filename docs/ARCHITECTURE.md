@@ -150,8 +150,8 @@ Projects are named, never scanned ([D24](adr/0024-projects-are-named-never-scann
 The tool's compilation matches the real build ([D12](adr/0012-build-parity-with-the-real-compiler-comes-first.md)):
 
 - One workspace, `AlProjectWorkspace : FileBasedWorkspace`, holds all projects.
-- Per project, from app.json: the manifest (`LoadProjectManifest`), compilation options (`CreateCompilationOptionsFromManifest`, with `suppressWarnings`), parse options (`CreateParseOptionsFromManifest`, with `preprocessorSymbols`, `features` and `runtime`), references (`ProjectManifest.GetAllReferences()`), InternalsVisibleTo (`GetInternalsVisibleToModules()`), the package cache and the probing paths.
-- A dependency on another loaded project becomes a project reference, as in almcp (F7). A dependency cycle stops startup; duplicate app IDs are reported. A project added at runtime joins the workspace the same way, and the references of the projects that depend on it are re-synchronized (D24; spike f confirms that the API accepts a late-added project).
+- Per project, from app.json: the manifest (`ProjectManifest.ReadFromString`, on the text that was checked to be complete JSON; `LoadProjectManifest` reads the file again and never returns from a truncated one), compilation options (`CreateCompilationOptionsFromManifest`, with `suppressWarnings`, `features` and `target`, among others), parse options (`CreateParseOptionsFromManifest`, with `preprocessorSymbols` and `runtime`; [spike a](reference/spikes/a-missing-dependency-symbols.md)), references (`ProjectManifest.GetAllReferences()`), InternalsVisibleTo (`GetInternalsVisibleToModules()`), the package cache and the probing paths.
+- A dependency on another loaded project becomes a project reference, as in almcp's language server mode, and in its MCP mode from 30.0.42 (F7). A dependency cycle stops startup; duplicate app IDs are reported. A project added at runtime joins the workspace the same way, and the references of the projects that depend on it are re-synchronized (D24). The workspace does neither that nor the check for a folder it already has, so the tool does both ([spike f](reference/spikes/f-late-added-project.md)).
 - Sessions stay warm between calls. Before each call, changed `.al` files are re-read, as in 0.x. A project is reloaded when its app.json, the contents of its package cache or its config change (F15).
 - Rulesets stay the tool's own implementation, because the compiler's reader is internal (F21). A CI test compares the tool's diagnostics with `al compile` across the DevTools version matrix.
 
@@ -187,7 +187,7 @@ The engine describes every change as edits (UTF-16 ranges) plus a hash of the or
 Agent --apply_fix--> alcops mcp (started by the VS Code extension)
                        computes the fix in-process
                        sends { files: [{ path, baseHash, edits: [{ range, newText }] }] }
-                          | local pipe; name and token passed in the server definition's env
+                          | local pipe; name passed as --edithost, token in the server definition's env
                           v
                      ALCops VS Code extension (edit host)
                        file has unsaved changes      -> conflict UnsavedChanges
@@ -233,7 +233,7 @@ Windows, Linux and macOS on x64 and arm64 are first-class ([D7](adr/0007-windows
 | Edit host transport | Named pipe | Unix socket, full path, at most 107 bytes | Unix socket, full path, at most 103 bytes |
 | File names | Case-insensitive | Case-sensitive | Case-insensitive by default |
 | Tool on PATH | `%USERPROFILE%\.dotnet\tools` | `~/.dotnet/tools`, which agents started outside a terminal may not have on PATH | As Linux |
-| CI | `windows-latest` | `ubuntu-latest`, plus the DevTools version matrix | `macos-latest` |
+| CI | `windows-latest`: the DevTools floor on pull requests, the floor and the version matrix in the weekly run | `ubuntu-latest`: the DevTools floor and the version matrix, on pull requests and in the weekly run | `macos-latest`: the DevTools floor on pull requests, the floor and the version matrix in the weekly run |
 
 The analyzer cache uses an exclusive file lock, which is `flock` on Linux and macOS: reliable on local disks, advisory on network mounts. For agents whose PATH lacks `~/.dotnet/tools`, the documentation shows the full tool path. `dnx` is for trying the tool out: it needs `dotnet` on PATH and a connection ([spike c](reference/spikes/c-agent-launch-environment.md)).
 
@@ -283,7 +283,7 @@ Settled on 2026-12-30: option spelling (D27), exit codes and the text format (D2
 
 1. The fields of the `--config` schema; the principle is settled in section 5. Owner: WP06. Recommended: the outline of section 5 as version 1, with a top-level `version` and `$schema`, the project keys and the five settings only; anything else waits for a consumer.
 2. The version policy of the edit host protocol: how a host and the tool negotiate, and what a version bump means. Owner: WP09. Recommended: one integer `protocolVersion` in the handshake; the tool implements exactly one version and the extension declares the range it accepts; a bump is a breaking change of the host contract, so a major release.
-3. The fixtures and symbols for the build-parity tests in CI: a checked-in package cache, symbols downloaded from Microsoft's feeds, or both. Owner: WP04. Recommended: fixtures declare their dependencies in app.json and CI downloads the symbols from Microsoft's public NuGet feeds into a cached package folder at test time; no `.app` file is committed.
+3. The fixtures and symbols for the build-parity tests in CI: taken by the loop as [D28](adr/0028-parity-fixtures-declare-dependencies-and-ci-downloads-symbols.md), awaiting review in [#119](https://github.com/ALCops/dotnet-tool/issues/119).
 4. The performance budget for `analyze`, and whether the result cache of habit-hooks' R11 is needed. Owner: WP07. Recommended: 60 seconds for a cold `analyze` of a typical per-tenant extension and 5 minutes for the Base Application on a GitHub runner; the cache is added only when a measurement exceeds that.
 
 When the work-package loop reaches an owner package, it takes the recommended option, writes the record as "Proposed, taken by the loop, needs review", and files a `needs-review` issue with the alternatives and their costs; a human reviews it later.

@@ -1,8 +1,6 @@
-using System.Diagnostics;
 using System.IO.Compression;
 using System.Net;
 using System.Text.Json;
-using ALCops.Mcp;
 using ALCops.Mcp.Services;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -10,7 +8,7 @@ using Xunit;
 
 namespace ALCops.Mcp.Tests;
 
-public class AlcopsAnalyzerProvisionerTests : IDisposable
+public sealed class AlcopsAnalyzerProvisionerTests : IDisposable
 {
     private readonly string _cacheRoot = Path.Combine(
         Path.GetTempPath(), $"alcops-provisioner-test-{Guid.NewGuid():N}");
@@ -19,6 +17,9 @@ public class AlcopsAnalyzerProvisionerTests : IDisposable
         TargetFrameworkMoniker.DetectDevToolsTfm(TestAnalyzers.ToolsLocator.ToolsDirectory);
 
     private const string IndexUrl = "https://api.nuget.org/v3-flatcontainer/alcops.analyzers/index.json";
+
+    // Only bounds a hang when the behaviour under test is broken; no test passes or fails on how fast it ran.
+    private static readonly TimeSpan HangGuard = TimeSpan.FromSeconds(60);
 
     private static readonly string IndexJson =
         """{"versions":["0.4.1--no-branch-.1","1.0.0","1.1.0","1.2.0","1.3.0-preview.1"]}""";
@@ -97,6 +98,15 @@ public class AlcopsAnalyzerProvisionerTests : IDisposable
 
     private AlcopsAnalyzerProvisioner Create(AlcopsAnalyzersOption option, FakeHandler handler, ILogger<AlcopsAnalyzerProvisioner> logger) =>
         new(TestAnalyzers.ToolsLocator, option, handler, _cacheRoot, logger);
+
+    // An infinite index timeout, so that a gated request ends only by its gate or by cancellation.
+    private AlcopsAnalyzerProvisioner CreateWithoutResolveTimeout(
+        FakeHandler handler, ILogger<AlcopsAnalyzerProvisioner>? logger = null) =>
+        new(TestAnalyzers.ToolsLocator, AlcopsAnalyzersOption.Latest, handler, _cacheRoot,
+            logger ?? NullLogger<AlcopsAnalyzerProvisioner>.Instance)
+        {
+            ResolveTimeout = Timeout.InfiniteTimeSpan
+        };
 
     [Fact]
     public async Task Provision_ExtractsCorrectTfm_And_WritesManifest()
@@ -208,31 +218,30 @@ public class AlcopsAnalyzerProvisionerTests : IDisposable
         Assert.Contains(NupkgUrl("1.1.0"), handler.RequestUrls);
     }
 
+    // The index request never gets a response, so the timeout is the only way ProvisionAsync can return.
     [Fact]
     public async Task Provision_IndexTimeout_WarmCache_ReturnsCached()
     {
         var cached = SeedCache("1.1.0");
 
         var handler = new FakeHandler();
-        handler.Delays[IndexUrl] = TimeSpan.FromSeconds(5);
-        handler.Respond(IndexUrl, IndexJson);
+        handler.NeverRespond.Add(IndexUrl);
 
-        var provisioner = new AlcopsAnalyzerProvisioner(
-            TestAnalyzers.ToolsLocator, AlcopsAnalyzersOption.Latest, handler, _cacheRoot,
-            NullLogger<AlcopsAnalyzerProvisioner>.Instance)
+        var logger = new CapturingLogger();
+        using var provisioner = new AlcopsAnalyzerProvisioner(
+            TestAnalyzers.ToolsLocator, AlcopsAnalyzersOption.Latest, handler, _cacheRoot, logger)
         {
-            ResolveTimeout = TimeSpan.FromMilliseconds(100)
+            ResolveTimeout = TimeSpan.FromMilliseconds(100),
+            DownloadTimeout = Timeout.InfiniteTimeSpan
         };
 
-        var sw = Stopwatch.StartNew();
-        await provisioner.ProvisionAsync(CancellationToken.None);
-        var result = await provisioner.Ready;
-        sw.Stop();
+        await provisioner.ProvisionAsync(CancellationToken.None).WaitAsync(HangGuard);
 
-        Assert.Equal(cached, result);
-        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(3));
+        Assert.Equal(cached, await provisioner.Ready);
+        AssertTimedOutInBackground(provisioner, logger, "NuGet index request timed out");
     }
 
+    // The download never gets a response, so the timeout is the only way ProvisionAsync can return.
     [Fact]
     public async Task Provision_DownloadTimeout_WarmCache_ReturnsCached()
     {
@@ -240,21 +249,32 @@ public class AlcopsAnalyzerProvisionerTests : IDisposable
 
         var handler = new FakeHandler();
         handler.Respond(IndexUrl, IndexJson);
-        handler.Delays[NupkgUrl("1.2.0")] = TimeSpan.FromSeconds(5);
-        handler.Respond(NupkgUrl("1.2.0"),
-            BuildFakeNupkg(($"{Tfm}", "ALCops.Fake.dll")));
+        handler.NeverRespond.Add(NupkgUrl("1.2.0"));
 
-        var provisioner = new AlcopsAnalyzerProvisioner(
-            TestAnalyzers.ToolsLocator, AlcopsAnalyzersOption.Latest, handler, _cacheRoot,
-            NullLogger<AlcopsAnalyzerProvisioner>.Instance)
+        var logger = new CapturingLogger();
+        using var provisioner = new AlcopsAnalyzerProvisioner(
+            TestAnalyzers.ToolsLocator, AlcopsAnalyzersOption.Latest, handler, _cacheRoot, logger)
         {
+            ResolveTimeout = Timeout.InfiniteTimeSpan,
             DownloadTimeout = TimeSpan.FromMilliseconds(100)
         };
 
-        await provisioner.ProvisionAsync(CancellationToken.None);
-        var result = await provisioner.Ready;
+        await provisioner.ProvisionAsync(CancellationToken.None).WaitAsync(HangGuard);
 
-        Assert.Equal(cached, result);
+        Assert.Equal(cached, await provisioner.Ready);
+        AssertTimedOutInBackground(provisioner, logger, "Download of ALCops.Analyzers 1.2.0 timed out");
+    }
+
+    // The warning is the background refresh's own: had the warm-cache path been skipped,
+    // the timeout would have been reported by the cold-cache path ("NuGet provisioning failed").
+    private static void AssertTimedOutInBackground(
+        AlcopsAnalyzerProvisioner provisioner, CapturingLogger logger, string timeoutMessage)
+    {
+        Assert.True(provisioner.BackgroundRefresh.IsCompletedSuccessfully);
+
+        var warning = Assert.Single(logger.Entries, e => e.Level == LogLevel.Warning);
+        Assert.Contains("background refresh failed; keeping v1.1.0", warning.Message);
+        Assert.StartsWith(timeoutMessage, Assert.IsType<TimeoutException>(warning.Exception).Message);
     }
 
     [Fact]
@@ -560,10 +580,10 @@ public class AlcopsAnalyzerProvisionerTests : IDisposable
         handler.Respond(NupkgUrl("1.2.0"),
             BuildFakeNupkg(($"{Tfm}", "ALCops.Fake.dll")));
 
-        using var p = Create(AlcopsAnalyzersOption.Latest, handler);
+        using var p = CreateWithoutResolveTimeout(handler);
         var run = p.ProvisionAsync(CancellationToken.None);
 
-        Assert.Equal(dir110, await p.Ready.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal(dir110, await p.Ready.WaitAsync(HangGuard));
         Assert.False(p.BackgroundRefresh.IsCompleted);
 
         handler.Gate.SetResult();
@@ -635,12 +655,12 @@ public class AlcopsAnalyzerProvisionerTests : IDisposable
             BuildFakeNupkg(($"{Tfm}", "ALCops.Fake.dll")));
 
         using var cts = new CancellationTokenSource();
-        using var p = Create(AlcopsAnalyzersOption.Latest, handler);
+        using var p = CreateWithoutResolveTimeout(handler);
         var run = p.ProvisionAsync(cts.Token);
 
-        await p.Ready;
+        await p.Ready.WaitAsync(HangGuard);
         cts.Cancel();
-        await run.WaitAsync(TimeSpan.FromSeconds(5));
+        await run.WaitAsync(HangGuard);
 
         Assert.False(Directory.Exists(Path.Combine(_cacheRoot, Tfm, "1.2.0")));
     }
@@ -679,8 +699,8 @@ public class AlcopsAnalyzerProvisionerTests : IDisposable
     }
 
     // The Latest-mode fast path finds the newest stable version in cache and returns
-    // it immediately — the prerelease is excluded by includePrerelease: false. No NuGet
-    // request is needed for the fast path; no "last resort" warning is logged.
+    // it immediately — the prerelease is excluded by includePrerelease: false. The fast
+    // path waits for no NuGet request; no "last resort" warning is logged.
     [Fact]
     public async Task Provision_Latest_StableAndPrereleaseCached_FastPathUsesStable_NoLastResortWarning()
     {
@@ -690,18 +710,23 @@ public class AlcopsAnalyzerProvisionerTests : IDisposable
         var handler = new FakeHandler { Gate = new TaskCompletionSource() };
         handler.Respond(IndexUrl, IndexJson);
         var logger = new CapturingLogger();
-        using var provisioner = Create(AlcopsAnalyzersOption.Latest, handler, logger);
+        using var provisioner = CreateWithoutResolveTimeout(handler, logger);
         var run = provisioner.ProvisionAsync(CancellationToken.None);
-        var result = await provisioner.Ready;
+
+        // The gate is closed, so no request has been answered: Ready comes from the cache alone.
+        var result = await provisioner.Ready.WaitAsync(HangGuard);
 
         Assert.NotNull(result);
         Assert.Equal(stableDir, result);
-        Assert.Empty(handler.RequestUrls);
+        Assert.False(provisioner.BackgroundRefresh.IsCompleted);
         Assert.DoesNotContain(logger.Entries, e =>
             e.Level == LogLevel.Warning && e.Message.Contains("no stable version cached"));
 
         handler.Gate.SetResult();
-        await run;
+        await run.WaitAsync(HangGuard);
+
+        // The background refresh asked for the index and, as 1.2.0 is cached, downloaded nothing.
+        Assert.Equal(IndexUrl, Assert.Single(handler.RequestUrls));
     }
 
     // Documented last-resort behaviour: when the requested pinned version is unavailable
@@ -729,7 +754,7 @@ public class AlcopsAnalyzerProvisionerTests : IDisposable
 
     private sealed class CapturingLogger : ILogger<AlcopsAnalyzerProvisioner>
     {
-        public List<(LogLevel Level, string Message)> Entries { get; } = [];
+        public List<(LogLevel Level, string Message, Exception? Exception)> Entries { get; } = [];
 
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
@@ -741,7 +766,7 @@ public class AlcopsAnalyzerProvisionerTests : IDisposable
             TState state,
             Exception? exception,
             Func<TState, Exception?, string> formatter) =>
-            Entries.Add((logLevel, formatter(state, exception)));
+            Entries.Add((logLevel, formatter(state, exception), exception));
     }
 
     private sealed class DirectoryLock : IDisposable
@@ -777,7 +802,10 @@ public class AlcopsAnalyzerProvisionerTests : IDisposable
         private readonly Dictionary<string, Func<HttpResponseMessage>> _responses = new(StringComparer.OrdinalIgnoreCase);
         public List<string> RequestUrls { get; } = [];
         public bool ThrowOnRequest { get; set; }
-        public Dictionary<string, TimeSpan> Delays { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>Requests to these URLs end only when the caller cancels them.</summary>
+        public HashSet<string> NeverRespond { get; } = new(StringComparer.OrdinalIgnoreCase);
+
         public TaskCompletionSource? Gate { get; set; }
 
         public void Respond(string url, string json)
@@ -814,8 +842,8 @@ public class AlcopsAnalyzerProvisionerTests : IDisposable
 
             RequestUrls.Add(url);
 
-            if (Delays.TryGetValue(url, out var delay))
-                await Task.Delay(delay, cancellationToken);
+            if (NeverRespond.Contains(url))
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
 
             if (_responses.TryGetValue(url, out var factory))
                 return factory();

@@ -1,6 +1,4 @@
 using System.Text.Json;
-using System.Text.Json.Nodes;
-using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using ALCops.Mcp.Models;
 using ModelContextProtocol.Protocol;
@@ -22,10 +20,12 @@ public sealed record AnalyzeFilter(
 
 public static partial class CompileDiagnosticsParser
 {
+    private static readonly JsonSerializerOptions ParseOptions = new() { PropertyNameCaseInsensitive = true };
+
     public static (IReadOnlyList<RawCompileDiagnostic> Diagnostics, string? Message, bool Succeeded) Parse(CallToolResult result)
     {
-        if (result.StructuredContent is JsonNode structured)
-            return Parse(structured.ToJsonString());
+        if (result.StructuredContent is JsonElement structured)
+            return Parse(structured.GetRawText());
 
         foreach (var block in result.Content.OfType<TextContentBlock>())
         {
@@ -47,8 +47,7 @@ public static partial class CompileDiagnosticsParser
 
     public static (IReadOnlyList<RawCompileDiagnostic> Diagnostics, string? Message, bool Succeeded) Parse(string json)
     {
-        var options = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
-        var dto = JsonSerializer.Deserialize<CompileResultDto>(json, options);
+        var dto = JsonSerializer.Deserialize<CompileResultDto>(json, ParseOptions);
 
         var diagnostics = new List<RawCompileDiagnostic>();
         if (dto?.Diagnostics is not null)
@@ -177,15 +176,21 @@ public static partial class CompileDiagnosticsParser
             {
                 if (filter.FilePath is not null &&
                     !d.FilePath.Equals(filter.FilePath, StringComparison.OrdinalIgnoreCase))
+                {
                     continue;
+                }
 
                 if (filter.FolderPath is not null &&
                     !d.FilePath.StartsWith(filter.FolderPath + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                {
                     continue;
+                }
 
                 if (filter.ProjectPath is not null &&
                     !d.FilePath.StartsWith(filter.ProjectPath + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                {
                     continue;
+                }
             }
 
             if (filter.Severities is not null && !filter.Severities.Contains(d.Severity))

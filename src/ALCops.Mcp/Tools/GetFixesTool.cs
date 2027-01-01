@@ -47,9 +47,12 @@ public sealed class GetFixesTool
                 session, filePath, diagnosticId, line, column, analyzerSet, cancellationToken);
 
             if (lookup.NotFoundReason is { } reason)
+            {
                 return ToolErrors.NotFound(reason,
                     ToolErrors.NotFoundMessage(reason, diagnosticId, filePath, line, column),
-                    filePath, diagnosticId);
+                    filePath, diagnosticId,
+                    detail: await DependencyLoadFailures.DescribeAsync(session, reason, cancellationToken));
+            }
 
             return ToolResults.Ok(new GetFixesResult(
                 diagnosticId, filePath, line, column, lookup.Fixes));

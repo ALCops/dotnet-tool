@@ -310,6 +310,81 @@ public sealed class MultiDocumentFixTests
         Assert.Empty(ctx.TempFiles());
     }
 
+    // --- With another project in the shared workspace ----------------------------------------------
+
+    [Fact]
+    public async Task WithAnotherProjectLoaded_AFixOfTheProjectsOwnDocumentsIsApplied()
+    {
+        using var ctx = new Context();
+        using var other = new OtherProject();
+        var otherSession = await ctx.SessionManager.GetOrLoadProjectAsync(other.ProjectPath);
+        var otherBefore = File.ReadAllBytes(other.File);
+
+        var one = ToolResultAssert.Ok(await ctx.ApplyFixAsync(new TwoDocumentFixProvider("PageC.al")));
+        var all = ToolResultAssert.Ok(await ctx.ApplyFixAllAsync(new TwoDocumentFixProvider("PageC.al")));
+
+        Assert.Same(otherSession.Workspace, (await ctx.SessionManager.GetOrLoadProjectAsync(ctx.ProjectPath)).Workspace);
+        Assert.True(one.GetProperty("applied").GetBoolean());
+        Assert.True(all.GetProperty("applied").GetBoolean());
+        Assert.Equal(["PageB.al", "PageC.al"], all.GetProperty("filesChanged").EnumerateArray()
+            .Select(e => Path.GetFileName(e.GetString()!)));
+        Assert.Equal(2, CountOccurrences(ctx.Read("PageC.al"), TwoDocumentFixProvider.Comment));
+        Assert.Equal(otherBefore, File.ReadAllBytes(other.File));
+    }
+
+    /// <summary>One solution holds all projects, so a fix can reach another one. The session does not track that file.</summary>
+    [Fact]
+    public async Task AFixThatEditsAnotherLoadedProject_IsUnsupportedFix_AndWritesNothing()
+    {
+        using var ctx = new Context();
+        using var other = new OtherProject();
+        await ctx.SessionManager.GetOrLoadProjectAsync(other.ProjectPath);
+        var before = ctx.Snapshot();
+        var otherBefore = File.ReadAllBytes(other.File);
+        var provider = new TwoDocumentFixProvider(Path.GetFileName(other.File));
+
+        ToolResultAssert.Error(await ctx.ApplyFixAsync(provider), "NotFound", "UnsupportedFix");
+        ToolResultAssert.Error(await ctx.ApplyFixAllAsync(provider), "NotFound", "UnsupportedFix");
+
+        foreach (var name in Context.AllFiles)
+            Assert.Equal(before[name], ctx.Bytes(name));
+        Assert.Equal(otherBefore, File.ReadAllBytes(other.File));
+    }
+
+    /// <summary>
+    /// Another tool call loads a project while this one computes its fix. The fix-all has to work on one
+    /// snapshot of the solution, or the new project looks like one that the fix adds.
+    /// </summary>
+    [Theory]
+    [InlineData("document")]
+    [InlineData("project")]
+    public async Task ApplyFixAll_AProjectLoadedMeanwhile_IsNotTakenForAChangeOfTheFix(string scope)
+    {
+        using var ctx = new Context();
+        using var other = new OtherProject();
+        var real = (await ctx.Resolver.ResolveAsync(ctx.ProjectPath, null)).GetCodeFixProvidersForDiagnostic(Rule)[0];
+        var provider = new InterruptedFixProvider(real, async () =>
+            await ctx.SessionManager.GetOrLoadProjectAsync(other.ProjectPath));
+
+        var result = await ApplyFixAllTool.RunAsync(
+            ctx.SessionManager, ctx.Runner, DecoratedProvider.Resolving(ctx.Resolver, provider), new GuardedFileWriter(),
+            ctx.ProjectPath, Rule, scope, scope == "document" ? ctx.PathOf("PageA.al") : null, null, null,
+            dryRun: false, CancellationToken.None);
+
+        var root = ToolResultAssert.Ok(result);
+        Assert.True(root.GetProperty("applied").GetBoolean(), ToolResultAssert.Text(result));
+        var session = await ctx.SessionManager.GetOrLoadProjectAsync(ctx.ProjectPath);
+        Assert.Equal(2, session.Workspace.CurrentSolution.ProjectIds.Count);
+    }
+
+    /// <summary>A second project, whose one file has a name that no file of the first one has.</summary>
+    private sealed class OtherProject : IDisposable
+    {
+        public string ProjectPath { get; } = TestAnalyzers.CopyFixtureWithAnalyzers("MinimalProject", "alcops-multidoc-other");
+        public string File => Path.Combine(ProjectPath, "HelloWorld.al");
+        public void Dispose() => TestAnalyzers.TryDeleteDirectory(ProjectPath);
+    }
+
     // No rename test: the BC Workspaces API (18.0) has neither Solution.WithDocumentFilePath nor
     // Solution.WithDocumentName, so no provider can produce a changed document with another file
     // path. CollectChangesAsync still refuses one as UnsupportedFix.

@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using ALCops.Mcp.Services;
 using Xunit;
 
@@ -40,8 +41,11 @@ internal static class TestAnalyzers
     {
         var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", name);
         if (!Directory.Exists(path))
+        {
             throw new DirectoryNotFoundException(
                 $"Test fixture '{name}' not found at {path}. Ensure fixtures are copied to output.");
+        }
+
         return path;
     }
 
@@ -109,6 +113,15 @@ internal static class TestAnalyzers
 
         foreach (var directory in Directory.GetDirectories(sourceDir))
             CopyDirectory(directory, Path.Combine(destDir, Path.GetFileName(directory)));
+    }
+
+    /// <summary>Sets one property of the project's app.json to the JSON value in <paramref name="json"/>.</summary>
+    public static void SetAppJson(string projectPath, string property, string json)
+    {
+        var path = Path.Combine(projectPath, "app.json");
+        var appJson = JsonNode.Parse(File.ReadAllText(path))!;
+        appJson[property] = JsonNode.Parse(json);
+        File.WriteAllText(path, appJson.ToJsonString());
     }
 
     private static string JsonEscape(string value) => $"\"{value.Replace("\\", "\\\\").Replace("\"", "\\\"")}\"";

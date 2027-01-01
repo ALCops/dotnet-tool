@@ -1,10 +1,8 @@
 using System.Collections.Immutable;
 using ALCops.Mcp.Models;
-using Microsoft.Dynamics.Nav.CodeAnalysis;
 using Microsoft.Dynamics.Nav.CodeAnalysis.CodeActions;
 using Microsoft.Dynamics.Nav.CodeAnalysis.CodeFixes;
 using Microsoft.Dynamics.Nav.CodeAnalysis.Diagnostics;
-using Microsoft.Dynamics.Nav.CodeAnalysis.Text;
 using Microsoft.Dynamics.Nav.CodeAnalysis.Workspaces;
 
 namespace ALCops.Mcp.Services;
@@ -124,12 +122,16 @@ public sealed class CodeFixRunner
                 if (before is null || after is null
                     || before.FilePath is not string path
                     || session.GetDocument(path) is null)
+                {
                     return null;
+                }
 
                 // A rename: the document would have to move, which is not an in-place write.
                 if (after.FilePath is not string afterPath
                     || !string.Equals(Path.GetFullPath(afterPath), Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase))
+                {
                     return null;
+                }
 
                 var oldText = await before.GetTextAsync(ct);
                 var newText = await after.GetTextAsync(ct);
@@ -161,7 +163,7 @@ public sealed class CodeFixRunner
     /// <paramref name="candidates"/> must not be empty.
     /// </summary>
     private static FixChoice ChooseFix(
-        IReadOnlyList<(CodeFixProvider Provider, CodeAction Action)> candidates, string? requestedKey)
+        List<(CodeFixProvider Provider, CodeAction Action)> candidates, string? requestedKey)
     {
         if (requestedKey is not null)
         {
@@ -227,7 +229,7 @@ public sealed class CodeFixRunner
         if (IsRulesetSuppressed(analyzerProvider, diagnosticId))
             return (null, FixNotFoundReason.SuppressedByRuleset);
 
-        var lookup = await FindDiagnosticAsync(session, document, diagnosticId, line, column, ct, analyzerProvider);
+        var lookup = await FindDiagnosticAsync(session, document, diagnosticId, line, column, analyzerProvider, ct);
         if (lookup.Reason is { } reason)
             return (null, reason);
 
@@ -294,10 +296,14 @@ public sealed class CodeFixRunner
 
         var normalizedFilePath = filePath is null ? null : Path.GetFullPath(filePath);
 
-        if (scope == FixAllScope.Document && session.GetDocument(normalizedFilePath!) is null)
+        // One snapshot for the whole pass. The solution is shared, so another call can load a project
+        // meanwhile, which would then look like a project that the fix adds.
+        var project = session.GetProject();
+
+        if (scope == FixAllScope.Document && session.GetDocument(project.Solution, normalizedFilePath!) is null)
             return NotFound(diagnosticId, FixNotFoundReason.FileNotInProject);
 
-        var diagnostics = await CollectDiagnosticsForRuleAsync(session, diagnosticId, normalizedFilePath, ct, analyzerProvider);
+        var diagnostics = await CollectDiagnosticsForRuleAsync(session, project, diagnosticId, normalizedFilePath, analyzerProvider, ct);
         if (diagnostics.IsEmpty)
             return new FixAllResult(FixAllStatus.NoDiagnosticsFound, diagnosticId, 0, null, null, [], [], []);
 
@@ -308,7 +314,7 @@ public sealed class CodeFixRunner
         {
             var actions = new List<CodeAction>();
             var context = new CodeFixContext(
-                session.GetDocument(probeDiagnostic.Location.SourceTree!.FilePath!)!,
+                session.GetDocument(project.Solution, probeDiagnostic.Location.SourceTree!.FilePath!)!,
                 probeDiagnostic.Location.SourceSpan,
                 ImmutableArray.Create(probeDiagnostic),
                 (action, _) => actions.Add(action),
@@ -337,7 +343,6 @@ public sealed class CodeFixRunner
         var chosenKey = KeyOf(choice.Action!);
         var fixTitle = choice.Action!.Title;
 
-        var project = session.GetProject();
         var diagnosticProvider = new PrecomputedDiagnosticProvider(diagnostics);
 
         Solution? changedSolution = null;
@@ -347,7 +352,7 @@ public sealed class CodeFixRunner
         {
             var context = scope == FixAllScope.Document
                 ? new FixAllContext(
-                    session.GetDocument(normalizedFilePath!)!, fixProviderInstance, scope, chosenKey,
+                    session.GetDocument(project.Solution, normalizedFilePath!)!, fixProviderInstance, scope, chosenKey,
                     [diagnosticId], diagnosticProvider, ct)
                 : new FixAllContext(
                     project, fixProviderInstance, scope, chosenKey,
@@ -376,7 +381,7 @@ public sealed class CodeFixRunner
                 if (group.Key is null)
                     continue;
 
-                var documentId = session.GetDocument(group.Key)?.Id;
+                var documentId = session.GetDocument(project.Solution, group.Key)?.Id;
                 if (documentId is null || changedSolution.GetDocument(documentId) is null)
                     continue;
 
@@ -405,7 +410,7 @@ public sealed class CodeFixRunner
         // Re-check the changed solution for any remaining occurrences of the rule so
         // callers know exactly what, if anything, the fix-all pass could not resolve.
         var unfixed = await FindRemainingDiagnosticsAsync(
-            changedSolution, project.Id, diagnosticId, normalizedFilePath, ct, analyzerProvider);
+            changedSolution, project.Id, diagnosticId, normalizedFilePath, analyzerProvider, ct);
 
         return new FixAllResult(
             FixAllStatus.Completed, diagnosticId, diagnostics.Length, fixTitle, chosenKey,
@@ -472,12 +477,13 @@ public sealed class CodeFixRunner
     /// </summary>
     private static async Task<ImmutableArray<Diagnostic>> CollectDiagnosticsForRuleAsync(
         ProjectSession session,
+        Project project,
         string diagnosticId,
         string? filePath,
-        CancellationToken ct,
-        IAnalyzerProvider provider)
+        IAnalyzerProvider provider,
+        CancellationToken ct)
     {
-        var compilation = await session.GetCompilationAsync(ct);
+        var compilation = await session.Workspace.GetCompilationAsync(project, ct);
         var analyzers = provider.GetAllAnalyzers()
             .Where(a => a.SupportedDiagnostics.Any(d => d.Id == diagnosticId))
             .ToImmutableArray();
@@ -486,7 +492,7 @@ public sealed class CodeFixRunner
             return [];
 
         var compilationWithAnalyzers = new CompilationWithAnalyzers(compilation, analyzers, null!, ct);
-        var rawDiagnostics = await compilationWithAnalyzers.GetAnalyzerDiagnosticsAsync();
+        var rawDiagnostics = await compilationWithAnalyzers.GetAnalyzerDiagnosticsAsync(ct);
         var effectiveDiagnostics = CompilationWithAnalyzers.GetEffectiveDiagnostics(rawDiagnostics, compilation);
         var ruleActions = provider is AnalyzerSet analyzerSet ? analyzerSet.RuleActions : null;
 
@@ -506,8 +512,8 @@ public sealed class CodeFixRunner
         ProjectId projectId,
         string diagnosticId,
         string? filePath,
-        CancellationToken ct,
-        IAnalyzerProvider provider)
+        IAnalyzerProvider provider,
+        CancellationToken ct)
     {
         var project = solution.GetProject(projectId);
         if (project is null)
@@ -525,7 +531,7 @@ public sealed class CodeFixRunner
             return [];
 
         var compilationWithAnalyzers = new CompilationWithAnalyzers(compilation, analyzers, null!, ct);
-        var rawDiagnostics = await compilationWithAnalyzers.GetAnalyzerDiagnosticsAsync();
+        var rawDiagnostics = await compilationWithAnalyzers.GetAnalyzerDiagnosticsAsync(ct);
         var effectiveDiagnostics = CompilationWithAnalyzers.GetEffectiveDiagnostics(rawDiagnostics, compilation);
         var ruleActions = provider is AnalyzerSet analyzerSet ? analyzerSet.RuleActions : null;
 
@@ -595,12 +601,12 @@ public sealed class CodeFixRunner
         string diagnosticId,
         int line,
         int column,
-        CancellationToken ct,
-        IAnalyzerProvider provider)
+        IAnalyzerProvider provider,
+        CancellationToken ct)
     {
         // Run analyzers to find diagnostics across the whole compilation
         // (some analyzers register via CompilationStartAction and don't produce per-file semantic diagnostics)
-        var compilation = await session.GetCompilationAsync(ct);
+        var compilation = await session.Workspace.GetCompilationAsync(document.Project, ct);
         var analyzers = provider.GetAllAnalyzers()
             .Where(a => a.SupportedDiagnostics.Any(d => d.Id == diagnosticId))
             .ToImmutableArray();
@@ -611,7 +617,7 @@ public sealed class CodeFixRunner
         var compilationWithAnalyzers = new CompilationWithAnalyzers(
             compilation, analyzers, null!, ct);
 
-        var rawDiagnostics = await compilationWithAnalyzers.GetAnalyzerDiagnosticsAsync();
+        var rawDiagnostics = await compilationWithAnalyzers.GetAnalyzerDiagnosticsAsync(ct);
 
         // Apply pragma suppression filtering
         var effectiveDiagnostics = CompilationWithAnalyzers

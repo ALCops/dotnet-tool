@@ -53,20 +53,26 @@ public sealed class AnalyzeTool
 
             var proxy = services.GetService(typeof(AlMcpProxy)) as AlMcpProxy;
             if (proxy is null)
+            {
                 return ToolErrors.Unavailable(UnavailableReason.NoProxy,
                     "analyze wraps the proxied al_compile, but this server runs with --no-proxy. " +
                     "Restart without --no-proxy to use analyze.");
+            }
 
             // IsAvailable never changes and Ready never regresses from false to true, so these two
             // checks are not racy; they are what tells "not installed" apart from "failed to start".
             if (!proxy.IsAvailable)
+            {
                 return ToolErrors.Unavailable(UnavailableReason.AlmcpNotFound,
                     "almcp was not found in the DevTools directory, so analyze (which wraps al_compile) is unavailable. " +
                     "Install BC DevTools 17.0 or later; see the server log on stderr.");
+            }
 
             if (!await proxy.Ready.WaitAsync(cancellationToken))
+            {
                 return ToolErrors.Unavailable(UnavailableReason.AlmcpNotReady,
                     "almcp failed to start; see the server log on stderr.");
+            }
 
             var callerPassedProjectPath = projectPath is not null;
             var callerPassedFileOrFolder = filePath is not null || folderPath is not null;

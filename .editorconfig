@@ -1,8 +1,13 @@
-# ALCops Analyzers — editor and analyzer configuration
-# Every analyzer warning is a build error (CodeAnalysisTreatWarningsAsErrors in Directory.Build.props). This file
-# holds the code-style settings and the exceptions: every suppression carries its reason. See
-# .claude/rules/code-analysis.md. Note for fixing with `dotnet format analyzers --diagnostics CAxxxx`: the tool only
-# acts on a CA rule that has an explicit dotnet_diagnostic severity line in the matching section.
+# ALCops .NET tool: editor and analyzer configuration, taken from ALCops/Analyzers and adapted.
+# Every warning is a build error (TreatWarningsAsErrors in Directory.Build.props). This file holds the code-style
+# settings and the exceptions: every suppression carries its reason. A single-site exception is a #pragma with a
+# reason instead. Note for fixing with `dotnet format analyzers --diagnostics CAxxxx`: the tool only acts on a CA
+# rule that has an explicit dotnet_diagnostic severity line in the matching section.
+#
+# Differences from the Analyzers file: no netstandard2.1 block (this repository targets net10.0 only), no
+# NUnit-specific entries (the tests use xunit), file-scoped namespaces are enforced, suppressions for rules that do
+# not fire here (CA1062, CA1303, CA1304, CA1307, CA1309, CA1720, CA1812) or that were cheap to satisfy (CA1310,
+# CA1822) are left out, and CA1848, CA1873 are added.
 
 root = true
 
@@ -18,16 +23,30 @@ indent_size = 2
 [*.md]
 trim_trailing_whitespace = false
 
-# AL test fixtures must stay byte-stable: they are the inputs to the analyzer tests.
-[src/**/Rules/**/*.al]
+# Test fixtures must stay byte-stable: they are the inputs to the tests.
+[tests/**/Fixtures/**]
+charset = unset
 insert_final_newline = unset
 trim_trailing_whitespace = unset
 generated_code = true
+
+# Verify writes these files; an editor must not reformat them.
+[*.{received,verified}.*]
+charset = unset
+end_of_line = lf
+indent_style = unset
+indent_size = unset
+insert_final_newline = false
+trim_trailing_whitespace = false
 
 [*.{csproj,props,targets,resx}]
 indent_size = 4
 
 [*.cs]
+# Without this, `dotnet format` on Windows writes CRLF into the lines it changes, and git does not normalize the
+# files under tests/**/Contracts/** (-text in .gitattributes).
+end_of_line = lf
+
 # --- Code style (IDE*) ------------------------------------------------------
 # Only styles the codebase already follows uniformly are enforced; the rest are suggestions.
 csharp_style_var_for_built_in_types = true:suggestion
@@ -39,74 +58,41 @@ dotnet_style_qualification_for_method = false:suggestion
 dotnet_style_qualification_for_event = false:suggestion
 # Silent on purpose: RCS1001 (Roslynator section below) enforces braces.
 csharp_prefer_braces = when_multiline:silent
-# Mixed today (file-scoped and block-scoped). Do not enforce until unified.
-csharp_style_namespace_declarations = file_scoped:silent
+csharp_style_namespace_declarations = file_scoped:warning
 csharp_using_directive_placement = outside_namespace:suggestion
 dotnet_sort_system_directives_first = true
 dotnet_separate_import_directive_groups = false
-dotnet_diagnostic.IDE0161.severity = none      # namespace style — see above
 
 # Missing XML doc comments: GenerateDocumentationFile is only on to make IDE0005 work in build.
 dotnet_diagnostic.CS1591.severity = none
+# Unused usings: hidden by default, so the build needs the explicit severity.
+dotnet_diagnostic.IDE0005.severity = warning
 
 # --- .NET analyzers (CA*) ---------------------------------------------------
-# Analyzer callbacks receive non-null contexts from the host; validating every public parameter is pure noise.
-dotnet_diagnostic.CA1062.severity = none
-# AL identifiers are compared ordinally by design; culture-aware overloads are not wanted
-# (the one deliberate culture compare, NaturalStringComparer, mirrors AZ AL Dev Tools).
-dotnet_diagnostic.CA1304.severity = none
+# The hits format strings, integers and compiler messages for log lines and tool results; none needs a fixed
+# culture. String comparisons are covered by CA1310, which stays on.
 dotnet_diagnostic.CA1305.severity = none
-dotnet_diagnostic.CA1307.severity = none
-dotnet_diagnostic.CA1309.severity = none
-dotnet_diagnostic.CA1310.severity = none
-# Localization of diagnostic messages is handled via resx; these rules target UI strings.
-dotnet_diagnostic.CA1303.severity = none
-# Analyzer types are instantiated by the host via attributes; "unused"/"could be static" heuristics misfire.
-dotnet_diagnostic.CA1812.severity = none
-# CA1852 (seal internal types) cannot see public types or assemblies with InternalsVisibleTo (LinterCop); the
-# AnalyzerTypesAreSealed convention test in every *.Test project covers those.
-
-# Won't fix: BCL-authoring naming conventions that clash with this repo's domain vocabulary. Stays suppressed
-# regardless of target frameworks (this is NOT the [NETSTANDARD2_1-BLOCKED] block).
-#   CA1711  reserves the suffixes Permission/Enum/Attribute for BCL base types (CAS IPermission, enums,
-#           System.Attribute). Here they are AL concepts: RequiredPermission is an AL permission requirement;
-#           OptionTypeShouldBeEnum and GlobalMethodRequiresTestAttribute (+ test classes) are rule names fixed by
-#           descriptor, resx keys, test folder and alcops.dev docs.
-#   CA1720  forbids identifiers that are C# type names; EnumProvider members Char/Decimal/Guid/Integer/String and
-#           NamingPattern.Object mirror AL NavTypeKind names on purpose.
-dotnet_diagnostic.CA1711.severity = none
-dotnet_diagnostic.CA1720.severity = none
-
-# [NETSTANDARD2_1-BLOCKED] Suppressed only because every analyzer must compile for netstandard2.1 and the suggested
-# API does not exist there. Delete these lines the day netstandard2.1 support is dropped.
-dotnet_diagnostic.CA1510.severity = none   # ArgumentNullException.ThrowIfNull is not on netstandard2.1
-dotnet_diagnostic.CA1863.severity = none   # CompositeFormat is not on netstandard2.1
-dotnet_diagnostic.CA2263.severity = none   # Enum.GetNames<T>/GetValues<T>, MethodInfo.CreateDelegate<T> are not on netstandard2.1
-
-# --- Analyzer-authoring rules (RS*) from Microsoft.CodeAnalysis.Analyzers -----
-# The NAV SDK is a fork of Roslyn (Microsoft.Dynamics.Nav.CodeAnalysis); most RS rules key on the
-# real Microsoft.CodeAnalysis types and will simply not fire.
-# Do NOT add a suppression here without documenting which NAV SDK type triggered it.
+# LoggerMessage delegates and IsEnabled guards pay off on hot paths. This tool logs a few lines per start and per
+# tool call, to stderr; the plain LogXxx calls are the readable form.
+dotnet_diagnostic.CA1848.severity = none
+dotnet_diagnostic.CA1873.severity = none
+# The public methods of the injected services are instance methods by design (callers get the service from the
+# container), so CA1822 (mark members as static) only looks at what is not public.
+dotnet_code_quality.CA1822.api_surface = private, internal
 
 # --- Roslynator (RCS*) -----------------------------------------------------
-# RCS1075 (empty catch of System.Exception) is an error; the two intentional catches in PropertyAccessor
-# (version-tolerant reflection against the NAV SDK) carry a #pragma with that reason.
-dotnet_diagnostic.RCS1123.severity = suggestion  # add parentheses when necessary — opinionated
-dotnet_diagnostic.RCS1163.severity = suggestion  # unused parameter — analyzer callbacks often have fixed signatures
+dotnet_diagnostic.RCS1123.severity = suggestion  # add parentheses when necessary: opinionated
+dotnet_diagnostic.RCS1163.severity = suggestion  # unused parameter: callbacks often have fixed signatures
 # RCS1001 (braces when the condition or the embedded statement spans multiple lines) ships at info. Such a site
-# without braces is easy to misread. Set to error, not warning: CodeAnalysisTreatWarningsAsErrors only promotes
-# CA rules, so an RCS warning would not fail the build.
-# IDE0011 (csharp_prefer_braces) stays when_multiline:silent so an if/loop site is reported once and
-# `dotnet format analyzers --diagnostics RCS1001` is the single fixer. if-else chains are RCS1003, not enabled.
+# without braces is easy to misread. IDE0011 (csharp_prefer_braces) stays when_multiline:silent so an if/loop site
+# is reported once and `dotnet format analyzers --diagnostics RCS1001` is the single fixer.
 dotnet_diagnostic.RCS1001.severity = error
 
-[src/*.Test/**.cs]
-# Test methods are discovered by attribute; naming and static-member rules do not apply.
+[tests/**.cs]
+# Test names read Method_Condition_Outcome.
 dotnet_diagnostic.CA1707.severity = none   # underscores in identifiers
-dotnet_diagnostic.CA1822.severity = none   # mark members as static
-# Constant array arguments in assertions (Is.EquivalentTo(new[] { ... })) are the readable form; a static readonly
-# field per expected value would only move the literal away from the assert it belongs to.
+# xunit collection definitions are named XxxCollection by convention.
+dotnet_diagnostic.CA1711.severity = none   # reserved type name suffixes
+# Constant array arguments in assertions are the readable form; a static readonly field per expected value would
+# only move the literal away from the assert it belongs to.
 dotnet_diagnostic.CA1861.severity = none
-# Fixture fields are assigned in [SetUp]. The build already suppresses this through NUnit.Analyzers' suppressor;
-# dotnet format does not run suppressors and would otherwise offer to make every fixture field nullable.
-dotnet_diagnostic.CS8618.severity = none

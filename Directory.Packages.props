@@ -1,0 +1,33 @@
+<Project>
+    <!-- Central Package Management: every PackageReference version lives here. The BC DevTools are a PackageDownload,
+         which central management does not cover; their version is BcDevToolsVersion in the csproj files. -->
+    <PropertyGroup>
+        <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+        <CentralPackageTransitivePinningEnabled>false</CentralPackageTransitivePinningEnabled>
+    </PropertyGroup>
+
+    <!-- Analyzers (build-time only), same versions as ALCops/Analyzers. -->
+    <ItemGroup>
+        <PackageVersion Include="Microsoft.CodeAnalysis.Analyzers" Version="5.13.0" />
+        <PackageVersion Include="Roslynator.Analyzers" Version="5.1.1" />
+    </ItemGroup>
+
+    <!-- The tool. -->
+    <ItemGroup>
+        <!-- Hosting stays on the line of our target framework. 11.x brings System.Text.Json, System.Text.Encodings.Web and
+             System.IO.Pipelines 11 into the package, and the BC compiler, built against System.Text.Json 10, would run on those. See #107. -->
+        <PackageVersion Include="Microsoft.Extensions.Hosting" Version="10.0.16" />
+        <PackageVersion Include="ModelContextProtocol" Version="2.5.0" />
+        <PackageVersion Include="System.Composition.AttributedModel" Version="8.0.0" />
+    </ItemGroup>
+
+    <!-- The test project. -->
+    <ItemGroup>
+        <PackageVersion Include="ALCops.Analyzers" Version="1.3.1" />
+        <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
+        <!-- The Verify package for xunit 2. NuGet lists it as legacy because Verify.XunitV3 follows xunit 3. -->
+        <PackageVersion Include="Verify.Xunit" Version="31.12.5" />
+        <PackageVersion Include="xunit" Version="2.9.3" />
+        <PackageVersion Include="xunit.runner.visualstudio" Version="2.8.2" />
+    </ItemGroup>
+</Project>

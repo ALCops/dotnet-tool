@@ -74,14 +74,5 @@ public sealed class SpikeComparisonTests
         Assert.Contains("Only the tool reports:   [A.al(1,2): warning AL0432]", failure.Message, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public void AssertGap_FailsWithTheWp04Outcome_WhenTheGapIsClosed()
-    {
-        var failure = Assert.ThrowsAny<XunitException>(() =>
-            DependencySymbolsSpikeTests.AssertGap([], [], onlyInTool: [new("A.al", 1, 2, "warning", "AL0432")], parity: "it agrees."));
-
-        Assert.Contains("WP04 parity: it agrees.", failure.Message, StringComparison.Ordinal);
-    }
-
     private static string InProject(params string[] parts) => Path.Combine([Project, .. parts]);
 }

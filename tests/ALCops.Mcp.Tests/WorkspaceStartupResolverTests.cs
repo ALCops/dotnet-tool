@@ -1,4 +1,5 @@
 using ALCops.Mcp.Services;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
@@ -9,8 +10,10 @@ namespace ALCops.Mcp.Tests;
 /// which analyzers run and which rules are suppressed: almcp in MCP mode never reads
 /// .vscode/settings.json, and has no per-call analyzer or ruleset parameter.
 /// </summary>
-public class WorkspaceStartupResolverTests : IDisposable
+public sealed class WorkspaceStartupResolverTests : IDisposable
 {
+    private const string AnalyzersCommonDll = "Microsoft.Dynamics.Nav.Analyzers.Common.dll";
+
     private readonly string _root = Path.Combine(Path.GetTempPath(), $"alcops-startup-test-{Guid.NewGuid():N}");
 
     public void Dispose()
@@ -19,13 +22,16 @@ public class WorkspaceStartupResolverTests : IDisposable
             Directory.Delete(_root, recursive: true);
     }
 
-    private WorkspaceStartupResolver CreateResolver(params string[] projects)
+    private static WorkspaceStartupResolver CreateResolver(params string[] projects) =>
+        CreateResolver(NullLogger<WorkspaceStartupResolver>.Instance, projects);
+
+    private static WorkspaceStartupResolver CreateResolver(ILogger<WorkspaceStartupResolver> logger, params string[] projects)
     {
         var (analyzerResolver, loader) = TestAnalyzers.CreateAnalyzerResolver();
         return new WorkspaceStartupResolver(
             analyzerResolver,
             loader,
-            NullLogger<WorkspaceStartupResolver>.Instance,
+            logger,
             projects.Length > 0 ? projects : null);
     }
 
@@ -130,6 +136,11 @@ public class WorkspaceStartupResolverTests : IDisposable
                 Path.Combine(AppContext.BaseDirectory, "ALCops.Common.dll"),
                 analyzers);
 
+            // No cop references this one itself: ALCops.Common does (#71).
+            Assert.Contains(
+                Path.Combine(AppContext.BaseDirectory, AnalyzersCommonDll),
+                analyzers);
+
             // The fixture's custom.ruleset.json sets LC0020 to None — al_compile must see it too,
             // otherwise al_compile would report a diagnostic get_fixes refuses to fix.
             Assert.Equal(Path.Combine(project, "custom.ruleset.json"), ValueOf(args, "--rulesetpath"));
@@ -138,6 +149,31 @@ public class WorkspaceStartupResolverTests : IDisposable
         {
             Directory.Delete(project, recursive: true);
         }
+    }
+
+    [Fact]
+    public void BuildAlMcpArgs_DependencyNotBesideTheAnalyzer_ComesFromTheDevTools()
+    {
+        // The layout the provisioner makes: the ALCops package has no Microsoft DLLs, so its folder
+        // holds ALCops.Common.dll but not the DevTools assembly that one references (#71).
+        var analyzerFolder = Path.Combine(_root, "provisioned");
+        Directory.CreateDirectory(analyzerFolder);
+        foreach (var name in new[] { "ALCops.LinterCop.dll", "ALCops.Common.dll" })
+            File.Copy(Path.Combine(AppContext.BaseDirectory, name), Path.Combine(analyzerFolder, name));
+
+        var project = CreateProject("App");
+        Directory.CreateDirectory(Path.Combine(project, ".vscode"));
+        File.WriteAllText(
+            Path.Combine(project, ".vscode", "settings.json"),
+            """{ "al.codeAnalyzers": ["../provisioned/ALCops.LinterCop.dll"] }""");
+
+        var analyzers = ValueOf(CreateResolver(project).BuildAlMcpArgs([]), "--codeanalyzers")!.Split(';');
+
+        Assert.Equal(Path.Combine(analyzerFolder, "ALCops.LinterCop.dll"), analyzers[0]);
+        Assert.Contains(Path.Combine(analyzerFolder, "ALCops.Common.dll"), analyzers);
+        Assert.Contains(Path.Combine(TestAnalyzers.ToolsLocator.AnalyzerFolder, AnalyzersCommonDll), analyzers);
+        // The DevTools folder only fills gaps: a second copy of a DLL found beside the analyzer is not added.
+        Assert.Single(analyzers, a => Path.GetFileName(a) == "ALCops.Common.dll");
     }
 
     [Fact]
@@ -205,6 +241,48 @@ public class WorkspaceStartupResolverTests : IDisposable
         Assert.Single(args, a => a == "--packagecachepath");
     }
 
+    /// <summary>
+    /// The tool's own compilation reads this setting too, so without the flag <c>analyze</c> reports a
+    /// <c>dotnet</c> type as missing that <c>get_fixes</c> resolves. Relative entries stay relative, for
+    /// the reason given at the package cache.
+    /// </summary>
+    [Theory]
+    [InlineData("""["./.netpackages", "../shared"]""", "./.netpackages;../shared")]
+    [InlineData("\"../shared\"", "../shared")]
+    public void BuildAlMcpArgs_PassesAssemblyProbingPathsAsWritten(string setting, string expected)
+    {
+        var project = CreateProject("App");
+        WriteSettings(project, $$"""{ "al.assemblyProbingPaths": {{setting}} }""");
+        var logger = new CapturingLogger<WorkspaceStartupResolver>();
+
+        var args = CreateResolver(logger, project).BuildAlMcpArgs([]);
+
+        Assert.Equal(expected, ValueOf(args, "--assemblyprobingpaths"));
+        Assert.Contains($"Assembly probing paths: {expected.Replace(";", "; ", StringComparison.Ordinal)}", logger.Lines);
+    }
+
+    [Fact]
+    public void BuildAlMcpArgs_WithoutAssemblyProbingPaths_OmitsTheFlag()
+    {
+        var project = CreateProject("App");
+        var logger = new CapturingLogger<WorkspaceStartupResolver>();
+
+        Assert.DoesNotContain("--assemblyprobingpaths", CreateResolver(logger, project).BuildAlMcpArgs([]));
+        Assert.Contains("Assembly probing paths: (none)", logger.Lines);
+    }
+
+    [Fact]
+    public void BuildAlMcpArgs_UserAssemblyProbingPathsWin()
+    {
+        var project = CreateProject("App");
+        WriteSettings(project, """{ "al.assemblyProbingPaths": "../shared" }""");
+
+        var args = CreateResolver(project).BuildAlMcpArgs(["--assemblyprobingpaths", @"C:\assemblies"]);
+
+        Assert.Equal(@"C:\assemblies", ValueOf(args, "--assemblyprobingpaths"));
+        Assert.Single(args, a => a == "--assemblyprobingpaths");
+    }
+
     [Fact]
     public void BuildAlMcpArgs_ProjectWithoutAnalyzerConfig_OmitsCodeAnalysisFlags()
     {
@@ -242,6 +320,12 @@ public class WorkspaceStartupResolverTests : IDisposable
         Assert.Equal("../a", ValueOf(args2, "--packagecachepath"));
 
         Assert.Same(await resolver.GetConfigAsync(), await resolver.GetConfigAsync());
+    }
+
+    private static void WriteSettings(string project, string json)
+    {
+        Directory.CreateDirectory(Path.Combine(project, ".vscode"));
+        File.WriteAllText(Path.Combine(project, ".vscode", "settings.json"), json);
     }
 
     private static string? ValueOf(string[] args, string flag)

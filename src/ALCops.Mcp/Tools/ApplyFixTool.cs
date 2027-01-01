@@ -80,16 +80,21 @@ public sealed class ApplyFixTool
                 session, filePath, diagnosticId, line, column, equivalenceKey, analyzerSet, cancellationToken);
 
             if (outcome.Status == FixApplyStatus.Ambiguous)
+            {
                 return ToolErrors.Ambiguous(
                     $"{diagnosticId} has {outcome.Candidates.Count} distinct fixes. Pass one candidate's equivalenceKey verbatim.",
                     outcome.Candidates, filePath, diagnosticId);
+            }
 
             if (outcome.NotFoundReason is { } reason)
+            {
                 return ToolErrors.NotFound(reason,
                     outcome.MessageOverride
                         ?? ToolErrors.NotFoundMessage(reason, diagnosticId, filePath, line, column, equivalenceKey),
                     filePath, diagnosticId,
-                    reason == FixNotFoundReason.NoFixForEquivalenceKey ? outcome.Candidates : null);
+                    reason == FixNotFoundReason.NoFixForEquivalenceKey ? outcome.Candidates : null,
+                    detail: await DependencyLoadFailures.DescribeAsync(session, reason, cancellationToken));
+            }
 
             var fix = outcome.Fix!;
 
@@ -167,9 +172,11 @@ public sealed class ApplyFixTool
 
         var stale = batch.StaleConflicts.Where(c => c.Kind == FileWriteConflictKind.StaleFile).ToList();
         if (stale.Count > 0)
+        {
             return ToolErrors.Stale(stale[0].FilePath, diagnosticId,
                 $"The fix edits {changes.Count} files and {string.Join(", ", stale.Select(c => c.FilePath))} " +
                 "changed on disk (or was deleted) after the fix was computed; nothing was written. Re-run apply_fix.");
+        }
 
         if (batch.StaleConflicts.Count > 0)
         {

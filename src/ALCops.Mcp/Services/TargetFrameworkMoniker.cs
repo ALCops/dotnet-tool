@@ -60,7 +60,9 @@ internal static class TargetFrameworkMoniker
         {
             if (segments[i].StartsWith("net", StringComparison.OrdinalIgnoreCase) &&
                 segments[i].Contains('.'))
+            {
                 return segments[i];
+            }
         }
 
         return "net10.0";
@@ -126,7 +128,9 @@ internal static class TargetFrameworkMoniker
         if (!tfm.StartsWith("net", StringComparison.OrdinalIgnoreCase) ||
             tfm.StartsWith("netstandard", StringComparison.OrdinalIgnoreCase) ||
             tfm.StartsWith("netcoreapp", StringComparison.OrdinalIgnoreCase))
+        {
             return false;
+        }
 
         var rest = tfm[3..];
         var dotIndex = rest.IndexOf('.');

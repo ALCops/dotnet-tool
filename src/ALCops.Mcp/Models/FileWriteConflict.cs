@@ -1,6 +1,8 @@
 namespace ALCops.Mcp.Models;
 
 /// <summary>A file that a guarded write did not change (or restored), and why.</summary>
+/// <param name="FilePath">The full path of the file.</param>
+/// <param name="Message">The reason, for a person to read.</param>
 /// <param name="Kind">
 /// <c>StaleFile</c> (changed on disk or deleted), <c>UnsupportedEncoding</c> (the file is not valid in its detected encoding, or the fixed text cannot be encoded in it),
 /// <c>ReadFailed</c> (could not be read for the stale check), <c>WriteFailed</c> (the file whose commit threw),

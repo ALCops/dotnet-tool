@@ -62,7 +62,7 @@ Three tests isolate the cause by changing only the loaded project, not the fixtu
 
 ## For WP04
 
-- The tests named `Today_*` pass while the gap exists and fail once it's closed; each message states the outcome that replaces the assertion. The other tests hold before and after.
+- The tests named `Today_*` pass while the gap exists and fail once it's closed; each message states the outcome that replaces the assertion. The other tests hold before and after. (Done on 2026-12-31 by WP04.2, #115: they assert parity now, under names without the prefix, and stay in this folder with the `Spike` trait.)
 - `target` is part of parity. `CreateCompilationOptionsFromManifest` already applies it.
 - `al compile` stops at the first stage with errors (parse, declaration, and so on) and leaves out what later stages would report. The tool reports all stages. A comparison needs `/continuebuildonerror+`, or an app with one error looks like a mismatch.
 - `alc` resolves an analyzer's dependencies only among the paths it's given. Without `ALCops.Common.dll` and `Microsoft.Dynamics.Nav.Analyzers.Common.dll` it reports AD0001 instead of the rules.

@@ -3,7 +3,9 @@ using Microsoft.Extensions.Logging;
 
 namespace ALCops.Mcp.Services;
 
+#pragma warning disable CA1001 // StopAsync disposes _cts, once it is cancelled.
 internal sealed class AlMcpProxyStartup : IHostedService
+#pragma warning restore CA1001
 {
     private readonly AlMcpProxy _proxy;
     private readonly ILogger<AlMcpProxyStartup> _logger;
@@ -37,9 +39,10 @@ internal sealed class AlMcpProxyStartup : IHostedService
         {
             await _proxy.StartAsync(cancellationToken);
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        catch (Exception) when (cancellationToken.IsCancellationRequested)
         {
-            // Shutdown raced the boot; StopAsync is already tearing the child down.
+            // Shutdown raced the boot; StopAsync is already tearing the child down. That need not surface as
+            // a cancellation: a start that finds its child killed or let go of fails on that instead.
         }
         catch (Exception ex)
         {
@@ -50,8 +53,13 @@ internal sealed class AlMcpProxyStartup : IHostedService
     public async Task StopAsync(CancellationToken cancellationToken)
     {
         await _cts.CancelAsync();
-        await _startup; // RunStartupAsync never throws.
-        await _proxy.DisposeAsync();
+
+        // RunStartupAsync never throws, so all that is suppressed is the host running out of patience.
+        await _startup.WaitAsync(cancellationToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        if (!_startup.IsCompleted)
+            _logger.LogWarning("The almcp start did not end in time after its cancellation; shutting down anyway.");
+
+        await _proxy.StopAsync(cancellationToken);
         _cts.Dispose();
     }
 }

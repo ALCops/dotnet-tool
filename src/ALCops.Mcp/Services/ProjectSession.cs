@@ -18,7 +18,9 @@ public readonly record struct RefreshSummary(int Updated, int Added, int Removed
 }
 
 /// <summary>
-/// Holds a loaded AL project's workspace, compilation, and document mappings.
+/// One loaded AL project: its id in the shared workspace, its tracked documents and the gate of its
+/// refresh. It does not own the workspace, which holds the other projects as well; the
+/// <see cref="ProjectSessionManager"/> does.
 /// </summary>
 public sealed class ProjectSession : IDisposable
 {
@@ -54,22 +56,22 @@ public sealed class ProjectSession : IDisposable
     /// <summary>
     /// Gets the compilation for the project.
     /// </summary>
-    public async ValueTask<Compilation> GetCompilationAsync(CancellationToken ct = default)
-    {
-        var compilation = await GetProject().GetCompilationAsync(ct);
-        return compilation ?? throw new InvalidOperationException("Failed to get compilation for project.");
-    }
+    public ValueTask<Compilation> GetCompilationAsync(CancellationToken ct = default) =>
+        Workspace.GetCompilationAsync(GetProject(), ct);
 
     /// <summary>
     /// Gets a Document by file path.
     /// </summary>
-    public Document? GetDocument(string filePath)
-    {
-        var normalizedPath = Path.GetFullPath(filePath);
-        return _documents.TryGetValue(normalizedPath, out var tracked)
-            ? Workspace.CurrentSolution.GetDocument(tracked.Id)
+    public Document? GetDocument(string filePath) => GetDocument(Workspace.CurrentSolution, filePath);
+
+    /// <summary>
+    /// The document in <paramref name="solution"/>, a snapshot of the workspace. Work that compares two
+    /// solutions has to stay on one snapshot: a load of another project changes the current one.
+    /// </summary>
+    internal Document? GetDocument(Solution solution, string filePath) =>
+        _documents.TryGetValue(Path.GetFullPath(filePath), out var tracked)
+            ? solution.GetDocument(tracked.Id)
             : null;
-    }
 
     /// <summary>
     /// Incrementally syncs the workspace with on-disk changes: only changed/added/removed
@@ -84,8 +86,7 @@ public sealed class ProjectSession : IDisposable
         int updated = 0, added = 0, removed = 0;
         try
         {
-            if (_disposed)
-                throw new ObjectDisposedException(nameof(ProjectSession));
+            ObjectDisposedException.ThrowIf(_disposed, this);
 
             // The age guard keeps the temp file of a concurrent apply_fix_all that is mid-commit.
             ProjectLoader.SweepTempFiles(ProjectPath, TimeSpan.FromSeconds(30));
@@ -184,6 +185,10 @@ public sealed class ProjectSession : IDisposable
         }
     }
 
+    /// <summary>
+    /// Refuses further refreshes and waits up to 5 seconds for a running one. The workspace stays: it is
+    /// shared, and its owner disposes it.
+    /// </summary>
     public void Dispose()
     {
         if (_disposed) return;
@@ -194,7 +199,6 @@ public sealed class ProjectSession : IDisposable
             _gate.Dispose();
         }
         // Timed out: leak the gate rather than dispose it with a pending waiter.
-        Workspace.Dispose();
     }
 
     internal static FileStamp? TryStat(string path)

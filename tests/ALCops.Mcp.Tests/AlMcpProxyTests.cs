@@ -4,6 +4,7 @@ using System.Text.Json;
 using ALCops.Mcp.Services;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using ModelContextProtocol.Protocol;
 using Xunit;
 
 namespace ALCops.Mcp.Tests;
@@ -25,7 +26,7 @@ public sealed class AlMcpProxyTests(AlMcpFixture fixture) : IDisposable
 
     public void Dispose() => Cts.Dispose();
 
-    private static IDictionary<string, JsonElement> Args(object value) =>
+    private static Dictionary<string, JsonElement> Args(object value) =>
         JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(JsonSerializer.Serialize(value))!;
 
     [AlMcpFact]
@@ -83,32 +84,75 @@ public sealed class AlMcpProxyTests(AlMcpFixture fixture) : IDisposable
     }
 
     [AlMcpFact]
-    public async Task ForwardAsync_SessionEvicted_ReconnectsAndRetries()
+    public async Task ForwardAsync_JsonRpcError_KeepsSession()
     {
         var sessionId = fixture.Proxy.CurrentSessionId;
         Assert.NotNull(sessionId);
 
+        // Unlike a tool-level failure, this reaches the proxy as an exception, which is where the prefix comes from.
+        var failed = await fixture.Proxy.ForwardAsync("al_doesnotexist", null, Cts.Token);
+
+        Assert.True(failed.IsError);
+        Assert.StartsWith(
+            "Error calling MS AL MCP tool 'al_doesnotexist':",
+            Assert.IsType<TextContentBlock>(Assert.Single(failed.Content)).Text,
+            StringComparison.Ordinal);
+        Assert.Equal(sessionId, fixture.Proxy.CurrentSessionId);
+    }
+
+    [AlMcpFact]
+    public async Task ForwardAsync_SessionEvicted_ReconnectsAndRetries()
+    {
+        var sessionId = await EvictSessionAsync();
+
+        // Normally the call is the first to notice, through a 404. On a slow machine the client may be first.
+        // AlMcpProxyShutdownTests.ForwardAsync_CallGetsA404_RetriesOnAFreshSession pins the 404 path by itself.
+        await AssertNextCallReconnectsAsync(sessionId, "session expired; reconnecting");
+    }
+
+    [AlMcpFact]
+    public async Task ForwardAsync_ClientNoticedTheEviction_ReconnectsBeforeTheCall()
+    {
+        var client = fixture.Proxy.CurrentClient;
+        Assert.NotNull(client);
+        var sessionId = await EvictSessionAsync();
+
+        // The client's background GET stream ends with the session, reconnects after a second and gets the 404.
+        // The client is closed from then on, and a call on it throws a cancellation instead of a 404.
+        await client.Completion.WaitAsync(Cts.Token);
+
+        await AssertNextCallReconnectsAsync(sessionId, "session expired; reconnecting before");
+    }
+
+    /// <summary>
+    /// Deletes the session out of band, which is what idle eviction looks like from our side: the next
+    /// request with this Mcp-Session-Id gets a 404. Returns the id of the deleted session.
+    /// </summary>
+    private async Task<string> EvictSessionAsync()
+    {
+        var sessionId = fixture.Proxy.CurrentSessionId;
+        Assert.NotNull(sessionId);
         fixture.Logger.Lines.Clear();
 
-        // Deleting the session out of band is exactly what idle eviction looks like from our side:
-        // the next POST with this Mcp-Session-Id gets a 404.
-        using (var http = new HttpClient())
-        {
-            using var request = new HttpRequestMessage(HttpMethod.Delete, $"http://localhost:{fixture.Proxy.Port}/");
-            request.Headers.Add("Mcp-Session-Id", sessionId);
-            var response = await http.SendAsync(request, Cts.Token);
-            Assert.True(response.IsSuccessStatusCode, $"DELETE returned {(int)response.StatusCode}");
-        }
+        using var http = new HttpClient();
+        using var request = new HttpRequestMessage(HttpMethod.Delete, $"http://localhost:{fixture.Proxy.Port}/");
+        request.Headers.Add("Mcp-Session-Id", sessionId);
+        using var response = await http.SendAsync(request, Cts.Token);
+        Assert.True(response.IsSuccessStatusCode, $"DELETE returned {(int)response.StatusCode}");
+        return sessionId;
+    }
 
+    private async Task AssertNextCallReconnectsAsync(string evictedSessionId, string expectedLog)
+    {
         var result = await fixture.Proxy.ForwardAsync(
             DiagnosticsTool,
             Args(new { projectPath = fixture.ProjectDir }),
             Cts.Token);
 
-        Assert.NotEqual(true, result.IsError);
-        Assert.NotEqual(sessionId, fixture.Proxy.CurrentSessionId);
+        Assert.False(result.IsError is true, string.Join('\n', result.Content.OfType<TextContentBlock>().Select(c => c.Text)));
+        Assert.NotEqual(evictedSessionId, fixture.Proxy.CurrentSessionId);
         Assert.NotNull(fixture.Proxy.CurrentSessionId);
-        Assert.Single(fixture.Logger.Lines, l => l.Contains("session expired; reconnecting"));
+        Assert.Single(fixture.Logger.Lines, l => l.Contains(expectedLog));
     }
 }
 
@@ -117,7 +161,7 @@ public sealed class AlMcpProxyTests(AlMcpFixture fixture) : IDisposable
 /// Set <c>ALCOPS_TESTS_REQUIRE_ALMCP=1</c> to turn skips into hard failures so CI never silently
 /// drops these tests when the tools are supposed to be present.
 /// </summary>
-internal sealed class AlMcpFactAttribute : FactAttribute
+internal class AlMcpFactAttribute : FactAttribute
 {
     public AlMcpFactAttribute()
     {
@@ -138,7 +182,7 @@ public sealed class AlMcpFixture : IAsyncLifetime
     /// The restored DevTools folder. Unlike <see cref="TestAnalyzers.ToolsLocator"/> (which points
     /// at the test output, holding only the three Private=true DLLs) this is where almcp itself is.
     /// The baked path wins when present (local dev); on CI, <c>BCDEVELOPMENTTOOLSPATH</c> is set by
-    /// the workflow and <see cref="BcToolsLocator.ResolveToolsDirectory"/> picks it up.
+    /// the workflow and <see cref="BcToolsLocator.ResolveToolsDirectory(string?)"/> picks it up.
     /// </summary>
     internal static readonly string? BcToolsPath = ResolveBcToolsPath();
 
@@ -211,9 +255,12 @@ public sealed class AlMcpFixture : IAsyncLifetime
         if (!IsAvailable)
         {
             if (RequireAlMcp)
+            {
                 throw new InvalidOperationException(
                     "ALCOPS_TESTS_REQUIRE_ALMCP is set but almcp is not available. " +
                     "Ensure BC DevTools are extracted and BCDEVELOPMENTTOOLSPATH is set.");
+            }
+
             return;
         }
 
@@ -227,7 +274,9 @@ public sealed class AlMcpFixture : IAsyncLifetime
     public async Task DisposeAsync()
     {
         if (Proxy is not null)
-            await Proxy.DisposeAsync();
+        {
+            await Proxy.DisposeBoundedAsync();
+        }
 
         TestAnalyzers.TryDeleteDirectory(ProjectDir);
     }
@@ -236,13 +285,40 @@ public sealed class AlMcpFixture : IAsyncLifetime
 [CollectionDefinition(AlMcpFixture.CollectionName)]
 public sealed class AlMcpCollection : ICollectionFixture<AlMcpFixture>;
 
+internal static class AlMcpProxyExtensions
+{
+    // Far more than the proxy's own grace periods add up to, on any runner.
+    private static readonly TimeSpan HangGuard = TimeSpan.FromSeconds(90);
+
+    /// <summary>
+    /// Test cleanup disposes a proxy through this: a disposal that hangs fails the test, or the run when
+    /// a fixture does it, instead of hanging the run. A test of the shutdown itself bounds its own call.
+    /// </summary>
+    public static async Task DisposeBoundedAsync(this AlMcpProxy proxy)
+    {
+        // On the pool, so that one that blocks its caller fails here as well.
+        var disposal = Task.Run(() => proxy.DisposeAsync().AsTask());
+        if (await Task.WhenAny(disposal, Task.Delay(HangGuard)) != disposal)
+            throw new TimeoutException($"Disposing the almcp proxy did not end within {HangGuard.TotalSeconds}s.");
+
+        await disposal;
+    }
+}
+
 /// <summary>
 /// Records formatted log lines so a test can assert the reconnect path was taken. Ten lines beats
 /// taking a dependency on Microsoft.Extensions.Logging.Testing for one assertion.
 /// </summary>
-public sealed class CapturingLogger : ILogger<AlMcpProxy>
+public sealed class CapturingLogger : CapturingLogger<AlMcpProxy>;
+
+public class CapturingLogger<T> : ILogger<T>
 {
     public ConcurrentQueue<string> Lines { get; } = new();
+
+    /// <summary>
+    /// Called with each line on the thread that logs it, so a test can hold the proxy at that line.
+    /// </summary>
+    public Action<string>? OnLine { get; set; }
 
     public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
@@ -253,5 +329,10 @@ public sealed class CapturingLogger : ILogger<AlMcpProxy>
         EventId eventId,
         TState state,
         Exception? exception,
-        Func<TState, Exception?, string> formatter) => Lines.Enqueue(formatter(state, exception));
+        Func<TState, Exception?, string> formatter)
+    {
+        var line = formatter(state, exception);
+        Lines.Enqueue(line);
+        OnLine?.Invoke(line);
+    }
 }

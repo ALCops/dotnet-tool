@@ -12,7 +12,8 @@ public sealed record WorkspaceStartupConfig(
     IReadOnlyList<string> ProjectDirectories,
     IReadOnlyList<string> AnalyzerDllPaths,
     string? RulesetPath,
-    IReadOnlyList<string>? PackageCachePaths = null)
+    IReadOnlyList<string>? PackageCachePaths = null,
+    IReadOnlyList<string>? AssemblyProbingPaths = null)
 {
     public string? PrimaryProject => ProjectDirectories.Count > 0 ? ProjectDirectories[0] : null;
 }
@@ -75,7 +76,7 @@ public sealed class WorkspaceStartupResolver
 
     /// <summary>
     /// Async: awaits the provisioner (if present) then resolves the full config including analyzers,
-    /// rulesets, and package cache paths. The result is memoized.
+    /// rulesets, package cache paths, and assembly probing paths. The result is memoized.
     /// </summary>
     public Task<WorkspaceStartupConfig> GetConfigAsync() => _fullConfig.Value;
 
@@ -129,6 +130,9 @@ public sealed class WorkspaceStartupResolver
 
         if (config.PackageCachePaths is { Count: > 0 })
             AddIfUnset("--packagecachepath", string.Join(';', config.PackageCachePaths));
+
+        if (config.AssemblyProbingPaths is { Count: > 0 })
+            AddIfUnset("--assemblyprobingpaths", string.Join(';', config.AssemblyProbingPaths));
 
         args.AddRange(userArgs);
         return [.. args];
@@ -198,7 +202,7 @@ public sealed class WorkspaceStartupResolver
             _logger.LogInformation("Analyzer {Spec} -> {Path}", rawSpec, resolved);
             AddDistinct(analyzerPaths, Path.GetFullPath(resolved));
 
-            foreach (var dependency in SiblingDependencies(resolved))
+            foreach (var dependency in AnalyzerDependencies(resolved))
             {
                 _logger.LogInformation("  dependency of {Spec}: {Path}", rawSpec, dependency);
                 AddDistinct(analyzerPaths, dependency);
@@ -206,9 +210,11 @@ public sealed class WorkspaceStartupResolver
         }
 
         if (analyzerPaths.Count == 0)
+        {
             _logger.LogWarning(
                 "No analyzers configured for {Project}. al_compile will report compiler diagnostics only. " +
                 "Configure al.codeAnalyzers in .vscode/settings.json to enable cops.", primary);
+        }
 
         var rulesetPath = _analyzerResolver.GetConfiguredRulesetPath(primary);
         _logger.LogInformation("Ruleset: {Path}", rulesetPath ?? "(none)");
@@ -217,7 +223,11 @@ public sealed class WorkspaceStartupResolver
         _logger.LogInformation("Package cache: {Paths}",
             packageCachePaths is null ? ".alpackages (default)" : string.Join("; ", packageCachePaths));
 
-        return new WorkspaceStartupConfig(projects, analyzerPaths, rulesetPath, packageCachePaths);
+        var assemblyProbingPaths = ProjectAnalyzerResolver.GetConfiguredAssemblyProbingPaths(primary);
+        _logger.LogInformation("Assembly probing paths: {Paths}",
+            assemblyProbingPaths is null ? "(none)" : string.Join("; ", assemblyProbingPaths));
+
+        return new WorkspaceStartupConfig(projects, analyzerPaths, rulesetPath, packageCachePaths, assemblyProbingPaths);
     }
 
     /// <summary>
@@ -261,19 +271,41 @@ public sealed class WorkspaceStartupResolver
     }
 
     /// <summary>
-    /// The assemblies an analyzer DLL references that sit next to it — e.g. <c>ALCops.Common.dll</c>
-    /// beside the ALCops cops, or <c>Microsoft.Dynamics.Nav.Analyzers.Common.dll</c> beside CodeCop.
-    /// Read from metadata rather than loaded, so this costs nothing and cannot fail on a bad DLL.
+    /// Every assembly an analyzer DLL needs, directly or through another dependency: the ALCops cops
+    /// reference <c>ALCops.Common.dll</c>, and only that one references
+    /// <c>Microsoft.Dynamics.Nav.Analyzers.Common.dll</c>. Each is taken from beside the DLL that
+    /// references it, else from the DevTools: the ALCops package has no Microsoft DLLs, so the
+    /// provisioned folder never holds that last one. A reference found in neither is left out.
     /// </summary>
-    private static IEnumerable<string> SiblingDependencies(string analyzerDll)
+    private List<string> AnalyzerDependencies(string analyzerDll)
     {
-        var directory = Path.GetDirectoryName(Path.GetFullPath(analyzerDll));
-        if (directory is null)
-            return [];
+        var dependencies = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { Path.GetFileNameWithoutExtension(analyzerDll) };
+        var pending = new Queue<string>([Path.GetFullPath(analyzerDll)]);
 
+        while (pending.TryDequeue(out var dll))
+        {
+            foreach (var name in ReferencedAssemblies(dll).Where(IsCandidateDependency).Where(seen.Add))
+            {
+                var sibling = Path.Combine(Path.GetDirectoryName(dll)!, name + ".dll");
+                var path = File.Exists(sibling) ? sibling : _loader.FindInDevTools(name + ".dll");
+                if (path is null)
+                    continue;
+
+                dependencies.Add(path);
+                pending.Enqueue(path);
+            }
+        }
+
+        return dependencies;
+    }
+
+    /// <summary>Read from metadata rather than loaded, so this costs nothing and cannot fail on a bad DLL.</summary>
+    private static string[] ReferencedAssemblies(string dll)
+    {
         try
         {
-            using var stream = File.OpenRead(analyzerDll);
+            using var stream = File.OpenRead(dll);
             using var peReader = new PEReader(stream);
             if (!peReader.HasMetadata)
                 return [];
@@ -283,9 +315,6 @@ public sealed class WorkspaceStartupResolver
             [
                 .. metadata.AssemblyReferences
                     .Select(handle => metadata.GetString(metadata.GetAssemblyReference(handle).Name))
-                    .Where(IsCandidateDependency)
-                    .Select(name => Path.Combine(directory, name + ".dll"))
-                    .Where(File.Exists)
             ];
         }
         catch (Exception ex) when (ex is IOException or BadImageFormatException)

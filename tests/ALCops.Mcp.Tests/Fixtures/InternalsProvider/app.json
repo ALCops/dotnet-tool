@@ -1,0 +1,15 @@
+{
+    "id": "00000000-0000-0000-0000-000000000009",
+    "name": "InternalsProvider",
+    "publisher": "ALCops",
+    "version": "1.0.0.0",
+    "runtime": "15.0",
+    "target": "OnPrem",
+    "internalsVisibleTo": [
+        {
+            "id": "00000000-0000-0000-0000-000000000010",
+            "name": "InternalsConsumer",
+            "publisher": "ALCops"
+        }
+    ]
+}

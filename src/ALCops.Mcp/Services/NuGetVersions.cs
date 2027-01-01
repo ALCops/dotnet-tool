@@ -12,7 +12,9 @@ internal static class NuGetVersions
         using var doc = JsonDocument.Parse(json);
         if (!doc.RootElement.TryGetProperty("versions", out var versions) ||
             versions.ValueKind != JsonValueKind.Array)
+        {
             return (null, null);
+        }
 
         SemanticVersion? latest = null;
         // `newest` is the highest version overall, stable or not; a stable release outranks its own prereleases, so `--alcops-analyzers prerelease` never picks an rc that already shipped as stable.

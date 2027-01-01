@@ -1,7 +1,6 @@
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
-using ALCops.Mcp.Services;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -187,8 +186,10 @@ internal static class McpHost
         return mcpBuilder;
     }
 
-    // Every tool is a public static method on an [McpServerToolType] class in this assembly. Any
-    // other [McpServerTool] method is refused loudly rather than silently left out of tools/list.
+    // Every tool is a public static method on an [McpServerToolType] class in this assembly, with its
+    // name written out. Any other [McpServerTool] method is refused loudly rather than silently left
+    // out of tools/list. The order is the one of tools/list: the SDK lists tools as they are registered,
+    // and the order reflection gives depends on how the assembly was compiled.
     internal static IReadOnlyList<MethodInfo> NativeToolMethods()
     {
         var methods = typeof(McpHost).Assembly.GetTypes()
@@ -200,10 +201,20 @@ internal static class McpHost
         foreach (var method in methods)
         {
             if (!method.IsPublic || !method.IsStatic)
+            {
                 throw new InvalidOperationException(
                     $"[McpServerTool] method {method.DeclaringType?.FullName}.{method.Name} must be public static.");
+            }
+
+            if (NameOf(method) is null)
+            {
+                throw new InvalidOperationException(
+                    $"[McpServerTool] method {method.DeclaringType?.FullName}.{method.Name} must set Name.");
+            }
         }
 
-        return methods;
+        return methods.OrderBy(NameOf, StringComparer.Ordinal).ToList();
+
+        static string? NameOf(MethodInfo method) => method.GetCustomAttribute<McpServerToolAttribute>()?.Name;
     }
 }

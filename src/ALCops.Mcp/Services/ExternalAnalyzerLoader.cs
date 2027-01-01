@@ -47,17 +47,17 @@ public sealed class ExternalAnalyzerLoader
                 return ResolveFromToolsOrProject(spec.GetDllFileName(), projectPath);
 
             case AnalyzerSpecKind.AnalyzerFolderRelative:
-            {
-                var provisioned = _provisionedFolder?.Invoke();
-                if (provisioned is not null)
                 {
-                    var provCandidate = Path.Combine(provisioned, spec.GetDllFileName());
-                    if (File.Exists(provCandidate))
-                        return provCandidate;
-                }
+                    var provisioned = _provisionedFolder?.Invoke();
+                    if (provisioned is not null)
+                    {
+                        var provCandidate = Path.Combine(provisioned, spec.GetDllFileName());
+                        if (File.Exists(provCandidate))
+                            return provCandidate;
+                    }
 
-                return ResolveFromToolsOrProject(spec.GetDllFileName(), projectPath);
-            }
+                    return ResolveFromToolsOrProject(spec.GetDllFileName(), projectPath);
+                }
 
             case AnalyzerSpecKind.DllPath:
                 return Path.IsPathRooted(spec.RawValue)
@@ -68,6 +68,12 @@ public sealed class ExternalAnalyzerLoader
                 return null;
         }
     }
+
+    /// <summary>The full path of a DLL in the DevTools folders, or <c>null</c> when they do not have it.</summary>
+    internal string? FindInDevTools(string dllFileName) =>
+        new[] { _toolsLocator.AnalyzerFolder, _toolsLocator.ToolsDirectory }
+            .Select(folder => Path.GetFullPath(Path.Combine(folder, dllFileName)))
+            .FirstOrDefault(File.Exists);
 
     private string? ResolveFromToolsOrProject(string dllFileName, string projectPath)
     {

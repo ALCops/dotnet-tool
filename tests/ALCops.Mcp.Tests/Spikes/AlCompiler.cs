@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text.RegularExpressions;
 using ALCops.Mcp.Services;
-using Microsoft.Dynamics.Nav.CodeAnalysis;
 using Microsoft.Dynamics.Nav.CodeAnalysis.Diagnostics;
 using Xunit;
 
@@ -68,7 +67,8 @@ internal static partial class AlCompiler
 
     /// <summary>Compiles <paramref name="projectPath"/> into <paramref name="packagePath"/> and returns every diagnostic with an ID.</summary>
     public static async Task<IReadOnlyList<ReportedDiagnostic>> CompileAsync(
-        string projectPath, string packagePath, IEnumerable<string>? analyzers = null, CancellationToken ct = default)
+        string projectPath, string packagePath, IEnumerable<string>? analyzers = null, string? assemblyProbingPath = null,
+        CancellationToken ct = default)
     {
         var startInfo = new ProcessStartInfo(DotnetHost.Resolve())
         {
@@ -89,6 +89,8 @@ internal static partial class AlCompiler
             startInfo.ArgumentList.Add($"/packagecachepath:{packageCache}");
         foreach (var analyzer in analyzers ?? [])
             startInfo.ArgumentList.Add($"/analyzer:{analyzer}");
+        if (assemblyProbingPath is not null)
+            startInfo.ArgumentList.Add($"/assemblyprobingpaths:{assemblyProbingPath}");
 
         using var process = Process.Start(startInfo)!;
         var stdout = process.StandardOutput.ReadToEndAsync(ct);

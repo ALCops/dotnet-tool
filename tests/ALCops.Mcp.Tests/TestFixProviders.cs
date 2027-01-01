@@ -1,6 +1,5 @@
 using System.Collections.Immutable;
 using ALCops.Mcp.Services;
-using Microsoft.Dynamics.Nav.CodeAnalysis;
 using Microsoft.Dynamics.Nav.CodeAnalysis.CodeActions;
 using Microsoft.Dynamics.Nav.CodeAnalysis.CodeFixes;
 using Microsoft.Dynamics.Nav.CodeAnalysis.Diagnostics;
@@ -36,7 +35,7 @@ internal sealed class DecoratedProvider(
 /// <summary>
 /// A test-only LC0020 fix (no ALCops provider edits a second document): removes the line holding the
 /// redundant <c>ApplicationArea = All;</c> and appends a comment to a second document,
-/// <paramref name="secondFileName"/>. Registers no <see cref="FixAllProvider"/>, so apply_fix_all
+/// <paramref name="secondFileName"/>, in whichever loaded project that is. Registers no <see cref="FixAllProvider"/>, so apply_fix_all
 /// takes the iterative fallback.
 /// </summary>
 internal sealed class TwoDocumentFixProvider(string secondFileName) : CodeFixProvider
@@ -58,13 +57,30 @@ internal sealed class TwoDocumentFixProvider(string secondFileName) : CodeFixPro
                 var solution = document.Project.Solution
                     .WithDocumentText(document.Id, text.WithChanges(new TextChange(lineSpan, "")));
 
-                var second = solution.GetProject(document.Project.Id)!.Documents
+                var second = solution.Projects.SelectMany(p => p.Documents)
                     .Single(d => string.Equals(Path.GetFileName(d.FilePath), secondFileName, StringComparison.OrdinalIgnoreCase));
                 var secondText = (await second.GetTextAsync(ct)).ToString();
                 return solution.WithDocumentText(second.Id, SourceText.From(secondText + Comment + "\n"));
             }, Key),
             context.Diagnostics[0]);
         return Task.CompletedTask;
+    }
+}
+
+/// <summary>
+/// The real fix of <paramref name="inner"/>, with <paramref name="interruption"/> run to its end between
+/// the choice of the fix and the fix-all: the moment another tool call can change the shared workspace.
+/// </summary>
+internal sealed class InterruptedFixProvider(CodeFixProvider inner, Func<Task> interruption) : CodeFixProvider
+{
+    public override ImmutableArray<string> FixableDiagnosticIds => inner.FixableDiagnosticIds;
+
+    public override Task RegisterCodeFixesAsync(CodeFixContext context) => inner.RegisterCodeFixesAsync(context);
+
+    public override FixAllProvider? GetFixAllProvider()
+    {
+        Task.Run(interruption).GetAwaiter().GetResult();
+        return inner.GetFixAllProvider();
     }
 }
 

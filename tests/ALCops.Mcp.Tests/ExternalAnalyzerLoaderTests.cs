@@ -3,7 +3,7 @@ using Xunit;
 
 namespace ALCops.Mcp.Tests;
 
-public class ExternalAnalyzerLoaderTests : IDisposable
+public sealed class ExternalAnalyzerLoaderTests : IDisposable
 {
     private readonly string _root = Path.Combine(
         Path.GetTempPath(), $"alcops-loader-test-{Guid.NewGuid():N}");

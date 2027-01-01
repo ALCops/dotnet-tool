@@ -5,7 +5,7 @@ using Xunit;
 
 namespace ALCops.Mcp.Tests;
 
-public class GuardedFileWriterTests : IDisposable
+public sealed class GuardedFileWriterTests : IDisposable
 {
     private static readonly byte[] Utf8Bom = [0xEF, 0xBB, 0xBF];
     private static readonly Encoding Utf8NoBom = new UTF8Encoding(false);

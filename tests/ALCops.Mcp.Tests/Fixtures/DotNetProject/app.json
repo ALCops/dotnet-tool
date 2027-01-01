@@ -1,0 +1,8 @@
+{
+    "id": "00000000-0000-0000-0000-000000000011",
+    "name": "DotNetProject",
+    "publisher": "ALCops",
+    "version": "1.0.0.0",
+    "runtime": "15.0",
+    "target": "OnPrem"
+}

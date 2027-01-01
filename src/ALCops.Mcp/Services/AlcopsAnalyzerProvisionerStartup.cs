@@ -3,12 +3,14 @@ using Microsoft.Extensions.Logging;
 
 namespace ALCops.Mcp.Services;
 
+#pragma warning disable CA1001 // StopAsync disposes _cts, after the background task has ended.
 /// <summary>
 /// Hosted service that runs <see cref="AlcopsAnalyzerProvisioner.ProvisionAsync"/> on a background task.
 /// <see cref="StopAsync"/> cancels the token and awaits the startup task, which drains both
 /// provisioning and the background NuGet refresh through <see cref="AlcopsAnalyzerProvisioner.ProvisionAsync"/>.
 /// </summary>
 internal sealed class AlcopsAnalyzerProvisionerStartup : IHostedService
+#pragma warning restore CA1001
 {
     private readonly AlcopsAnalyzerProvisioner _provisioner;
     private readonly ILogger<AlcopsAnalyzerProvisionerStartup> _logger;
