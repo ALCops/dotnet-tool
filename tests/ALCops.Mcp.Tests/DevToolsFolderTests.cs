@@ -45,7 +45,7 @@ public sealed class DevToolsFolderTests : IDisposable
     {
         var output = CreateFolder("output", OneVersion);
         var built = CreatePackage("1.0.0", OneVersion);
-        var found = CreatePackage("2.0.0-beta", OtherVersion);
+        var found = CreatePackage("2.0.0-beta", OneVersion);
 
         Assert.Equal(built, AlMcpFixture.ChooseBcToolsPath(built, found, output));
     }
@@ -74,8 +74,9 @@ public sealed class DevToolsFolderTests : IDisposable
     {
         var output = CreateFolder("output", OtherVersion);
         var built = CreatePackage("1.0.0", OneVersion);
+        var found = CreatePackage("2.0.0-beta", OneVersion);
 
-        Assert.Equal(built, AlMcpFixture.ChooseBcToolsPath(built, found: null, output));
+        Assert.Equal(built, AlMcpFixture.ChooseBcToolsPath(built, found, output));
     }
 
     [Fact]
