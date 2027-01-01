@@ -1,0 +1,9 @@
+{
+    "name": "MicrosoftSymbols",
+    "description": "One rule raised, one lowered and one turned off, so the parity tests compare the ruleset as well.",
+    "rules": [
+        { "id": "PC0037", "action": "Error" },
+        { "id": "AC0010", "action": "Info" },
+        { "id": "DC0004", "action": "None" }
+    ]
+}
