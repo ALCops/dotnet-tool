@@ -351,6 +351,81 @@ public sealed class DependencyLoadFailureTests : IDisposable
         AssertNamesTheDependency(warning[2..]);
     }
 
+    // --- The failures of a loaded dependency -----------------------------------------------------
+
+    /// <summary>
+    /// The consumer compiles against the source of a loaded project, and so against the packages of that project. Its
+    /// own package cache is complete here, and the other project has none. The consumer is called first and accepts an
+    /// older version, because the two would share the package otherwise, or the lack of it (#123).
+    /// </summary>
+    [AlCompilerFact]
+    public async Task ALoadedDependencyWithoutPackages_IsNamedInDetailAndWarning()
+    {
+        var dependency = CopyFixture("DependencyPropagator");
+        await File.WriteAllTextAsync(Path.Combine(dependency, "PropagatorMgt.al"), """
+            codeunit 50300 "Propagator Mgt."
+            {
+                procedure Use(DependencyTable: Record "Dependency Table")
+                begin
+                end;
+            }
+            """, _cts.Token);
+        var consumer = CopyFixture("DependencyConsumer");
+        TestAnalyzers.SetAppJson(consumer, "dependencies", $"[{DependencyOnFixture(6, "Dependency", "0.9.0.0")}, {DependencyOnFixture(12, "DependencyPropagator")}]");
+        await BuildPackageAsync("Dependency", Path.Combine(CreatePackageCache(consumer), PackageName));
+        await File.WriteAllTextAsync(Path.Combine(consumer, "Caller.al"), """
+            codeunit 50102 Caller
+            {
+                procedure Call()
+                var
+                    DependencyTable: Record "Dependency Table";
+                    PropagatorMgt: Codeunit "Propagator Mgt.";
+                begin
+                    PropagatorMgt.Use(DependencyTable);
+                end;
+            }
+            """, _cts.Token);
+        var session = await _sessions.GetOrLoadProjectAsync(consumer, _cts.Token);
+        await session.GetCompilationAsync(_cts.Token);
+        await _sessions.GetOrLoadProjectAsync(dependency, _cts.Token);
+        var line = $"AL1021: The package cache path has not been specified. (in DependencyPropagator, {dependency})";
+
+        // The control: the consumer has an error because of it, and no load failure of its own.
+        var compilation = await session.GetCompilationAsync(_cts.Token);
+        Assert.Equal(["AL0133"], compilation.GetDiagnostics(_cts.Token).Select(d => d.Id));
+
+        Assert.Equal(
+            [line], DetailLines(await GetFixesAsync(consumer, "ConsumerMgt.al", UseValidate, 1, 1), "NoDiagnosticAtPosition"));
+        Assert.Equal(
+            "Packages of dependencies could not be loaded, so the compilation is incomplete and occurrences of " +
+            $"{NoOccurrences} can be missing; fix the package cache and restart the server.\n{line}",
+            NoOccurrencesWarning(await ApplyFixAllAsync(consumer, NoOccurrences)));
+
+        // The other project has the same failure as its own.
+        Assert.Equal(
+            ["AL1021: The package cache path has not been specified."],
+            DetailLines(await GetFixesAsync(dependency, "PropagatorMgt.al", UseValidate, 1, 1), "NoDiagnosticAtPosition"));
+    }
+
+    /// <summary>The project's own failures come first, and those of a project further down the chain count too.</summary>
+    [Fact]
+    public async Task AnIndirectDependencyWithoutPackages_IsNamedAfterTheProjectsOwnFailures()
+    {
+        var bottom = CopyFixture("DependencyPropagator");
+        var middle = CopyFixture("InternalsProvider");
+        TestAnalyzers.SetAppJson(middle, "dependencies", $"[{DependencyOnFixture(12, "DependencyPropagator")}]");
+        var consumer = CopyFixture("DependencyConsumer");
+        TestAnalyzers.SetAppJson(consumer, "dependencies", $"[{DependencyOnFixture(6, "Dependency")}, {DependencyOnFixture(9, "InternalsProvider")}]");
+        CreatePackageCache(consumer);
+        foreach (var project in new[] { consumer, bottom, middle })
+            await _sessions.GetOrLoadProjectAsync(project, _cts.Token);
+
+        var detail = DetailLines(await GetFixesAsync(consumer, "ConsumerMgt.al", UseValidate, 1, 1), "NoDiagnosticAtPosition");
+
+        AssertNamesTheDependency(detail[..1]);
+        Assert.Equal([$"AL1021: The package cache path has not been specified. (in DependencyPropagator, {bottom})"], detail[1..]);
+    }
+
     // --- Which failures are listed ---------------------------------------------------------------
 
     /// <summary>The compiler reports a missing package cache once per dependency, without naming one.</summary>
@@ -702,6 +777,9 @@ public sealed class DependencyLoadFailureTests : IDisposable
     {
         public void Dispose() => action();
     }
+
+    private static string DependencyOnFixture(int id, string name, string version = "1.0.0.0") =>
+        $$"""{ "id": "00000000-0000-0000-0000-{{id:D12}}", "name": "{{name}}", "publisher": "ALCops", "version": "{{version}}" }""";
 
     private static void SetDependencies(string project, int count) =>
         TestAnalyzers.SetAppJson(project, "dependencies", "[" + string.Join(",", Enumerable.Range(1, count).Select(i =>

@@ -1,11 +1,12 @@
 using System.Diagnostics;
 using System.Text.Json.Nodes;
+using ALCops.Mcp.Services;
 using Microsoft.Dynamics.Nav.CodeAnalysis;
 using Microsoft.Dynamics.Nav.CodeAnalysis.Text;
 using Microsoft.Dynamics.Nav.CodeAnalysis.Workspaces;
-using Microsoft.Dynamics.Nav.CodeAnalysis.Workspaces.Host;
 using Xunit;
 using Xunit.Abstractions;
+using ProjectLoader = ALCops.Mcp.Services.ProjectLoader;
 
 namespace ALCops.Mcp.Tests.Spikes;
 
@@ -13,21 +14,24 @@ namespace ALCops.Mcp.Tests.Spikes;
 /// Spike f (D24): a project that is added to a running <see cref="FileBasedWorkspace"/> after the project
 /// that depends on it. See docs/reference/spikes/f-late-added-project.md.
 ///
-/// <para>The tests pin what Microsoft's workspace does and doesn't do by itself. WP04 and WP06 build on
-/// it, so a test that fails on a new DevTools version means that one of their steps has to change.
-/// The fixtures are those of spike a: <c>DependencyConsumer</c> depends on <c>Dependency</c>.</para>
+/// <para>Since WP04.3 these are the regression tests of the tool's own steps, in <see cref="AlProjectWorkspace"/>:
+/// <c>AddProject</c>, <c>SynchronizeProjectReferences</c> and the lookup of <see cref="ProjectSessionManager"/>.
+/// They also pin what Microsoft's workspace does and doesn't do by itself, which is why those steps exist;
+/// such a test uses the workspace's public API and says so. A test that fails on a new DevTools version means
+/// that one of the steps has to change. The fixtures are those of spike a: <c>DependencyConsumer</c> depends
+/// on <c>Dependency</c>.</para>
 /// </summary>
 [Trait("Spike", "f")]
 public sealed class LateAddedProjectSpikeTests : IDisposable
 {
     /// <summary>The DevTools the test runs on, which the CI matrix swaps after the build.</summary>
-    private static readonly FileVersionInfo DevTools =
+    internal static readonly FileVersionInfo DevTools =
         FileVersionInfo.GetVersionInfo(typeof(FileBasedWorkspace).Assembly.Location);
 
     private readonly ITestOutputHelper _output;
     private readonly string _root = Path.Combine(Path.GetTempPath(), $"alcops-spike-f-{Guid.NewGuid():N}");
     private readonly CancellationTokenSource _cts = new(TimeSpan.FromSeconds(120));
-    private readonly SpikeWorkspace _workspace = new();
+    private readonly AlProjectWorkspace _workspace = new();
     private readonly string _consumer;
     private readonly string _dependency;
 
@@ -50,25 +54,32 @@ public sealed class LateAddedProjectSpikeTests : IDisposable
 
     // --- The dependency first --------------------------------------------------------------------
 
+    /// <summary>The engine never gives a reference at the add; it synchronizes afterwards, with the same result.</summary>
     [Fact]
     public async Task DependencyFirst_AReferenceGivenAtTheAddIsEnough()
     {
-        var dependency = _workspace.Add(_dependency);
-        var consumer = _workspace.Add(_consumer, dependency);
+        var dependency = await AddAsync(_dependency);
+        var info = CreateInfo(_consumer).WithProjectReferences([ReferenceTo(dependency)]).WithSymbolReferences([]);
 
-        AssertReferences(consumer, projects: [dependency], symbols: []);
-        Assert.Empty(await DiagnosticsAsync(consumer));
+        _workspace.AddProject(info);
+
+        AssertReferences(info.Id, projects: [dependency], symbols: []);
+        Assert.Empty(await DiagnosticsAsync(info.Id));
     }
 
     /// <summary>The order doesn't matter: without the reference, the loaded dependency isn't found either.</summary>
     [Fact]
     public async Task DependencyFirst_TheWorkspaceDoesNotFindTheDependencyItself()
     {
-        _workspace.Add(_dependency);
-        var consumer = _workspace.Add(_consumer);
+        var dependency = await AddAsync(_dependency);
+        var consumer = await AddAsync(_consumer);
 
         AssertReferences(consumer, projects: [], symbols: ["Dependency"]);
         Assert.Equal(MissingDependency, await DiagnosticsAsync(consumer));
+
+        _workspace.SynchronizeProjectReferences();
+        AssertReferences(consumer, projects: [dependency], symbols: []);
+        Assert.Empty(await DiagnosticsAsync(consumer));
     }
 
     // --- The dependency added late ---------------------------------------------------------------
@@ -76,7 +87,9 @@ public sealed class LateAddedProjectSpikeTests : IDisposable
     [Fact]
     public async Task ConsumerAlone_TheDependencyIsAMissingPackage()
     {
-        var consumer = _workspace.Add(_consumer);
+        var consumer = await AddAsync(_consumer);
+
+        _workspace.SynchronizeProjectReferences();
 
         AssertReferences(consumer, projects: [], symbols: ["Dependency"]);
         Assert.Equal(MissingDependency, await DiagnosticsAsync(consumer));
@@ -85,10 +98,10 @@ public sealed class LateAddedProjectSpikeTests : IDisposable
     [Fact]
     public async Task LateAdd_ChangesNothingForTheLoadedProject()
     {
-        var consumer = _workspace.Add(_consumer);
+        var consumer = await AddAsync(_consumer);
         var before = await CompileAsync(consumer);
 
-        _workspace.Add(_dependency);
+        await AddAsync(_dependency);
 
         AssertReferences(consumer, projects: [], symbols: ["Dependency"]);
         Assert.Equal(MissingDependency, await DiagnosticsAsync(consumer));
@@ -98,20 +111,20 @@ public sealed class LateAddedProjectSpikeTests : IDisposable
     [Fact]
     public async Task LateAdd_SynchronizingTheReferencesConnectsTheLoadedProject()
     {
-        var consumer = _workspace.Add(_consumer);
+        var consumer = await AddAsync(_consumer);
         var consumerBefore = await CompileAsync(consumer);
-        var documentsBefore = _workspace.Project(consumer).DocumentIds.ToList();
-        var dependency = _workspace.Add(_dependency);
+        var documentsBefore = Project(consumer).DocumentIds.ToList();
+        var dependency = await AddAsync(_dependency);
         var dependencyBefore = await CompileAsync(dependency);
 
-        _workspace.SynchronizeReferences();
+        _workspace.SynchronizeProjectReferences();
 
         AssertReferences(consumer, projects: [dependency], symbols: []);
         Assert.Empty(await DiagnosticsAsync(consumer));
         // Only the project that depends on it is compiled again, and it keeps its identity.
         Assert.NotSame(consumerBefore, await CompileAsync(consumer));
         Assert.Same(dependencyBefore, await CompileAsync(dependency));
-        Assert.Equal(documentsBefore, _workspace.Project(consumer).DocumentIds);
+        Assert.Equal(documentsBefore, Project(consumer).DocumentIds);
         // The order comes from the references, not from the order of the adds.
         Assert.Equal([consumer, dependency], _workspace.CurrentSolution.ProjectIds);
         Assert.Equal([dependency, consumer],
@@ -121,13 +134,13 @@ public sealed class LateAddedProjectSpikeTests : IDisposable
     [Fact]
     public async Task LateAdd_SynchronizingAgainIsANoOp()
     {
-        var consumer = _workspace.Add(_consumer);
-        _workspace.Add(_dependency);
-        _workspace.SynchronizeReferences();
+        var consumer = await AddAsync(_consumer);
+        await AddAsync(_dependency);
+        _workspace.SynchronizeProjectReferences();
         var solution = _workspace.CurrentSolution;
         var compilation = await CompileAsync(consumer);
 
-        _workspace.SynchronizeReferences();
+        _workspace.SynchronizeProjectReferences();
 
         Assert.Same(solution, _workspace.CurrentSolution);
         Assert.Same(compilation, await CompileAsync(consumer));
@@ -136,12 +149,15 @@ public sealed class LateAddedProjectSpikeTests : IDisposable
     [Fact]
     public async Task LateAdd_AnEditOfTheDependencyReachesTheConsumer()
     {
-        var consumer = _workspace.Add(_consumer);
-        var dependency = _workspace.Add(_dependency);
-        _workspace.SynchronizeReferences();
+        var consumer = await AddAsync(_consumer);
+        var dependency = await AddAsync(_dependency);
+        _workspace.SynchronizeProjectReferences();
         Assert.Empty(await DiagnosticsAsync(consumer));
 
-        _workspace.ReplaceText(dependency, "GetDescription", "GetText");
+        var document = Project(dependency).Documents.Single(d => d.Name == "DependencyMgt.al");
+        var text = (await document.GetTextAsync(_cts.Token)).ToString();
+        await _workspace.UpdateDocumentTextAsync(
+            document.Id, SourceText.From(text.Replace("GetDescription", "GetText", StringComparison.Ordinal)));
 
         Assert.Equal([MissingProcedure], await DiagnosticsAsync(consumer));
     }
@@ -155,64 +171,70 @@ public sealed class LateAddedProjectSpikeTests : IDisposable
     {
         var package = Path.Combine(PackageCache(_consumer), "ALCops_Dependency_1.0.0.0.app");
         Assert.Empty(await AlCompiler.CompileAsync(_dependency, package, ct: _cts.Token));
-        var consumer = _workspace.Add(_consumer);
+        var consumer = await AddAsync(_consumer);
         Assert.Empty(await DiagnosticsAsync(consumer));
 
         var source = Path.Combine(_dependency, "DependencyMgt.al");
         File.WriteAllText(source, File.ReadAllText(source).Replace("GetDescription", "GetText", StringComparison.Ordinal));
-        var dependency = _workspace.Add(_dependency);
+        var dependency = await AddAsync(_dependency);
         Assert.Empty(await DiagnosticsAsync(consumer));
 
-        // The project wins over the package, whether or not the symbol reference stays.
-        _workspace.SynchronizeReferences(keepSymbolReferences: true);
-        AssertReferences(consumer, projects: [dependency], symbols: ["Dependency"]);
-        Assert.Equal([MissingProcedure], await DiagnosticsAsync(consumer));
-
-        _workspace.SynchronizeReferences();
+        _workspace.SynchronizeProjectReferences();
         AssertReferences(consumer, projects: [dependency], symbols: []);
         Assert.Equal([MissingProcedure], await DiagnosticsAsync(consumer));
     }
 
     /// <summary>
-    /// The version check is the caller's: a project that is too old is accepted as a reference and its
-    /// objects are found. The version is only reported as long as the symbol reference is there.
+    /// Why the engine checks the version: the workspace accepts a project that is too old as a reference, and
+    /// its objects are found. The version is only reported as long as the symbol reference is there.
     /// </summary>
     [Fact]
     public async Task LateAdd_TheWorkspaceAcceptsAProjectThatIsTooOld()
     {
         EditAppJson(_consumer, app => app["dependencies"]![0]!["version"] = "2.0.0.0");
-        var consumer = _workspace.Add(_consumer);
-        var dependency = _workspace.Add(_dependency);
+        var consumer = await AddAsync(_consumer);
+        var dependency = await AddAsync(_dependency);
 
-        // With the check, the reference stays a missing package.
-        _workspace.SynchronizeReferences();
+        _workspace.SynchronizeProjectReferences();
         AssertReferences(consumer, projects: [], symbols: ["Dependency"]);
         Assert.Equal(MissingDependency, await DiagnosticsAsync(consumer));
 
-        Assert.True(_workspace.TryApplyChanges(
-            _workspace.CurrentSolution.AddProjectReference(consumer, _workspace.ReferenceTo(dependency))));
+        Apply(_workspace.CurrentSolution.AddProjectReference(consumer, ReferenceTo(dependency)));
         Assert.Equal([new("", 0, 0, "error", "AL1022")], await DiagnosticsAsync(consumer));
 
-        Assert.True(_workspace.TryApplyChanges(_workspace.CurrentSolution
-            .RemoveSymbolReference(consumer, _workspace.Project(consumer).SymbolReferences.Single())));
+        Apply(_workspace.CurrentSolution
+            .RemoveSymbolReference(consumer, Project(consumer).SymbolReferences.Single()));
         Assert.Empty(await DiagnosticsAsync(consumer));
     }
 
     // --- A cycle ---------------------------------------------------------------------------------
 
-    /// <summary>
-    /// Building the new solution fails, so nothing is applied, but the late project is already in the
-    /// workspace. The check has to come before the add.
-    /// </summary>
     [Fact]
-    public void Cycle_AddingTheReferencesFailsAfterTheProjectIsAdded()
+    public async Task Cycle_IsRefusedBeforeTheAdd()
     {
         MakeTheDependencyDependOnTheConsumer();
-        var consumer = _workspace.Add(_consumer);
-        var dependency = _workspace.Add(_dependency);
+        await AddAsync(_consumer);
         var solution = _workspace.CurrentSolution;
 
-        var exception = Assert.Throws<InvalidOperationException>(() => _workspace.SynchronizeReferences());
+        var refused = await Assert.ThrowsAsync<ProjectConflictException>(() => AddAsync(_dependency));
+
+        Assert.Equal(ProjectConflictKind.DependencyCycle, refused.Kind);
+        Assert.Same(solution, _workspace.CurrentSolution);
+    }
+
+    /// <summary>
+    /// Why the check comes before the add: without it, the synchronization refuses the cycle and applies
+    /// nothing, but the late project is already in the workspace.
+    /// </summary>
+    [Fact]
+    public async Task Cycle_AddingTheReferencesFailsAfterTheProjectIsAdded()
+    {
+        MakeTheDependencyDependOnTheConsumer();
+        var consumer = await AddAsync(_consumer);
+        var dependency = AddUnchecked(_dependency);
+        var solution = _workspace.CurrentSolution;
+
+        var exception = Assert.Throws<InvalidOperationException>(_workspace.SynchronizeProjectReferences);
 
         AssertMessage("already transitively references the target project", exception.Message);
         Assert.Same(solution, _workspace.CurrentSolution);
@@ -220,17 +242,18 @@ public sealed class LateAddedProjectSpikeTests : IDisposable
     }
 
     /// <summary>
+    /// Why the synchronization uses <see cref="Solution.AddProjectReference"/>:
     /// <see cref="Solution.WithProjectReferences"/> doesn't look for a cycle. Applying the result does, but
     /// one reference at a time, so the workspace is left with half of the change.
     /// </summary>
     [Fact]
-    public void Cycle_WithProjectReferencesIsRefusedHalfwayWhenItIsApplied()
+    public async Task Cycle_WithProjectReferencesIsRefusedHalfwayWhenItIsApplied()
     {
-        var consumer = _workspace.Add(_consumer);
-        var dependency = _workspace.Add(_dependency);
+        var consumer = await AddAsync(_consumer);
+        var dependency = await AddAsync(_dependency);
         var cyclic = _workspace.CurrentSolution
-            .WithProjectReferences(consumer, [_workspace.ReferenceTo(dependency)])
-            .WithProjectReferences(dependency, [_workspace.ReferenceTo(consumer)]);
+            .WithProjectReferences(consumer, [ReferenceTo(dependency)])
+            .WithProjectReferences(dependency, [ReferenceTo(consumer)]);
 
         var exception = Assert.Throws<ArgumentException>(() => _workspace.TryApplyChanges(cyclic));
 
@@ -248,17 +271,18 @@ public sealed class LateAddedProjectSpikeTests : IDisposable
         return spellings;
     }
 
+    /// <summary>Why there is a lookup: to the workspace, the same folder is a second project.</summary>
     [Theory]
     [MemberData(nameof(SpellingsOfTheSameFolder))]
     public async Task SecondAdd_MakesASecondProject(string spelling)
     {
-        var consumer = _workspace.Add(_consumer);
-        var first = _workspace.Add(_dependency);
-        _workspace.SynchronizeReferences();
+        var consumer = await AddAsync(_consumer);
+        var first = await AddAsync(_dependency);
+        _workspace.SynchronizeProjectReferences();
         var consumerBefore = await CompileAsync(consumer);
         var firstBefore = await CompileAsync(first);
 
-        var second = _workspace.Add(Spell(_dependency, spelling));
+        var second = AddUnchecked(Spell(_dependency, spelling));
 
         Assert.NotEqual(first, second);
         Assert.Equal([consumer, first, second], _workspace.CurrentSolution.ProjectIds);
@@ -269,19 +293,20 @@ public sealed class LateAddedProjectSpikeTests : IDisposable
     }
 
     /// <summary>
-    /// What two projects with one app id cost once both are referenced. On DevTools 18.x every object of the
-    /// dependency is ambiguous; on 30.x the compiler fails (AL0999) and reports nothing else.
+    /// Why the engine refuses a second project with one app id: what it costs once both are referenced. On
+    /// DevTools 18.x every object of the dependency is ambiguous; on 30.x the compiler fails (AL0999) and
+    /// reports nothing else.
     /// </summary>
     [Fact]
     public async Task SecondAdd_ReferencingBothBreaksTheConsumer()
     {
-        var consumer = _workspace.Add(_consumer);
-        var first = _workspace.Add(_dependency);
-        var second = _workspace.Add(_dependency);
+        var consumer = await AddAsync(_consumer);
+        var first = await AddAsync(_dependency);
+        var second = AddUnchecked(_dependency);
 
-        Assert.True(_workspace.TryApplyChanges(_workspace.CurrentSolution
-            .AddProjectReference(consumer, _workspace.ReferenceTo(first))
-            .AddProjectReference(consumer, _workspace.ReferenceTo(second))));
+        Apply(_workspace.CurrentSolution
+            .AddProjectReference(consumer, ReferenceTo(first))
+            .AddProjectReference(consumer, ReferenceTo(second)));
 
         ReportedDiagnostic[] ambiguous =
         [
@@ -309,21 +334,35 @@ public sealed class LateAddedProjectSpikeTests : IDisposable
     [Fact]
     public void SecondAdd_OnlyTheSameProjectIdIsRefused()
     {
-        var info = _workspace.CreateInfo(_dependency);
-        _workspace.AddInfo(info);
+        var info = CreateInfo(_dependency);
+        Apply(_workspace.CurrentSolution.AddProject(info));
 
-        Assert.Throws<ArgumentException>(() => _workspace.AddInfo(info));
+        Assert.Throws<InvalidOperationException>(() => _workspace.CurrentSolution.AddProject(info));
         Assert.Single(_workspace.CurrentSolution.ProjectIds);
     }
 
+    /// <summary>The app id check of the engine stops a second project that the lookup did not recognize.</summary>
+    [Theory]
+    [MemberData(nameof(SpellingsOfTheSameFolder))]
+    public async Task SecondAdd_IsRefusedForItsAppId(string spelling)
+    {
+        await AddAsync(_dependency);
+        var solution = _workspace.CurrentSolution;
+
+        var refused = await Assert.ThrowsAsync<ProjectConflictException>(() => AddAsync(Spell(_dependency, spelling)));
+
+        Assert.Equal(ProjectConflictKind.DuplicateAppId, refused.Kind);
+        Assert.Same(solution, _workspace.CurrentSolution);
+    }
+
     /// <summary>
-    /// Why the guard has its own lookup: <see cref="Solution.FindProject"/> compares the text of the paths,
+    /// Why the lookup is the tool's own: <see cref="Solution.FindProject"/> compares the text of the paths,
     /// and it ignores case on every platform, also where another casing is another folder.
     /// </summary>
     [Fact]
-    public void FindProject_FindsTheFolderOnlyByItsNormalizedPath()
+    public async Task FindProject_FindsTheFolderOnlyByItsNormalizedPath()
     {
-        var dependency = _workspace.Add(_dependency);
+        var dependency = await AddAsync(_dependency);
 
         Assert.Equal(dependency, _workspace.CurrentSolution.FindProject(_dependency)?.Id);
         Assert.Equal(dependency, _workspace.CurrentSolution.FindProject(_dependency.ToUpperInvariant())?.Id);
@@ -335,20 +374,19 @@ public sealed class LateAddedProjectSpikeTests : IDisposable
     [MemberData(nameof(SpellingsOfTheSameFolder))]
     public async Task SecondAdd_BehindALookupOfTheNormalizedPathIsANoOp(string spelling)
     {
-        var consumer = _workspace.Add(_consumer);
-        var first = _workspace.AddOnce(_dependency);
-        _workspace.SynchronizeReferences();
-        var consumerBefore = await CompileAsync(consumer);
-        var firstBefore = await CompileAsync(first);
-        var solution = _workspace.CurrentSolution;
+        using var sessions = new ProjectSessionManager(new ProjectLoader());
+        var consumer = await sessions.GetOrLoadProjectAsync(_consumer, _cts.Token);
+        var first = await sessions.GetOrLoadProjectAsync(_dependency, _cts.Token);
+        var consumerBefore = await consumer.GetCompilationAsync(_cts.Token);
+        var firstBefore = await first.GetCompilationAsync(_cts.Token);
+        var solution = first.Workspace.CurrentSolution;
 
-        var second = _workspace.AddOnce(Spell(_dependency, spelling));
-        _workspace.SynchronizeReferences();
+        var second = await sessions.GetOrLoadProjectAsync(Spell(_dependency, spelling), _cts.Token);
 
-        Assert.Equal(first, second);
-        Assert.Same(solution, _workspace.CurrentSolution);
-        Assert.Same(firstBefore, await CompileAsync(first));
-        Assert.Same(consumerBefore, await CompileAsync(consumer));
+        Assert.Same(first, second);
+        Assert.Same(solution, first.Workspace.CurrentSolution);
+        Assert.Same(firstBefore, await first.GetCompilationAsync(_cts.Token));
+        Assert.Same(consumerBefore, await consumer.GetCompilationAsync(_cts.Token));
     }
 
     // --- Plumbing --------------------------------------------------------------------------------
@@ -376,18 +414,22 @@ public sealed class LateAddedProjectSpikeTests : IDisposable
 
     private void AssertReferences(ProjectId id, ProjectId[] projects, string[] symbols)
     {
-        var project = _workspace.Project(id);
+        var project = Project(id);
         Assert.Equal(projects, project.ProjectReferences.Select(reference => reference.ProjectId));
         Assert.Equal(symbols, project.SymbolReferences.Select(reference => reference.Name));
     }
 
+    /// <summary>
+    /// The workspace's own compilation, which reports an internal error as a diagnostic. In
+    /// <see cref="AlProjectWorkspace.GetCompilationAsync"/> the same error is an exception.
+    /// </summary>
     private async Task<Compilation> CompileAsync(ProjectId id) =>
-        await _workspace.Project(id).GetCompilationAsync(_cts.Token)
+        await Project(id).GetCompilationAsync(_cts.Token)
             ?? throw new InvalidOperationException("The workspace returned no compilation.");
 
     private async Task<IReadOnlyList<ReportedDiagnostic>> DiagnosticsAsync(ProjectId id)
     {
-        var project = _workspace.Project(id);
+        var project = Project(id);
         var folder = Path.GetDirectoryName(project.FilePath)!;
         return ReportedDiagnostic.From(folder, (await CompileAsync(id)).GetDiagnostics(_cts.Token));
     }
@@ -430,100 +472,30 @@ public sealed class LateAddedProjectSpikeTests : IDisposable
         return destination;
     }
 
-    /// <summary>
-    /// The smallest workspace on <see cref="FileBasedWorkspace"/>: its manifest helpers, and nothing it
-    /// doesn't do itself except in the methods that say so.
-    /// </summary>
-    private sealed class SpikeWorkspace() : FileBasedWorkspace(HostServices.DefaultHost, "ALCops.SpikeF")
+    private Project Project(ProjectId id) =>
+        _workspace.CurrentSolution.GetProject(id) ?? throw new InvalidOperationException($"{id} is not in the workspace.");
+
+    private ProjectReference ReferenceTo(ProjectId id) => new(id, Project(id).FilePath!);
+
+    /// <summary>The engine's add, without the synchronization that follows it in <see cref="ProjectSessionManager"/>.</summary>
+    private async Task<ProjectId> AddAsync(string folder) =>
+        (await new ProjectLoader().LoadProjectAsync(_workspace, folder, _cts.Token)).ProjectId;
+
+    /// <summary>Adds the project with the workspace's own API, so without the checks of <see cref="AlProjectWorkspace.AddProject"/>.</summary>
+    private ProjectId AddUnchecked(string folder)
     {
-        public override bool CanApplyChange(ApplyChangesKind feature) => true;
-
-        public Project Project(ProjectId id) =>
-            CurrentSolution.GetProject(id) ?? throw new InvalidOperationException($"{id} is not in the workspace.");
-
-        public ProjectReference ReferenceTo(ProjectId id) => new(id, Project(id).FilePath!);
-
-        /// <summary>Everything app.json says, with each dependency as a symbol reference unless it's in <paramref name="dependencies"/>.</summary>
-        public ProjectInfo CreateInfo(string folder, params ProjectId[] dependencies)
-        {
-            var manifest = LoadProjectManifest(folder, []).Manifest;
-            var given = dependencies.Select(id => Project(id).ProjectDefinition!.AppId).ToHashSet();
-            return CreateProjectInfo(
-                folder,
-                packageCachePaths: [PackageCache(folder)],
-                options: CreateCompilationOptionsFromManifest(manifest),
-                parseOptions: CreateParseOptionsFromManifest(manifest),
-                projectReferences: dependencies.Select(ReferenceTo),
-                symbolReferences: manifest.GetAllReferences().Where(reference => !given.Contains(reference.AppId)),
-                projectDefinition: CreateProjectDefinitionFromManifest(manifest));
-        }
-
-        public void AddInfo(ProjectInfo info) => OnProjectAdded(info);
-
-        public ProjectId Add(string folder, params ProjectId[] dependencies)
-        {
-            var info = CreateInfo(folder, dependencies);
-            AddInfo(info);
-            AddDocumentsFromProjectPath(folder, info.Id);
-            return info.Id;
-        }
-
-        /// <summary>
-        /// The guard that the workspace doesn't have. It isn't <see cref="Solution.FindProject"/>, which takes
-        /// two folders that differ only in case for one, also on Linux. The guard treats macOS as its
-        /// default, case-insensitive volume, but no test gives the guard another casing there. The tool
-        /// must follow the casing of the volume.
-        /// </summary>
-        public ProjectId AddOnce(string folder)
-        {
-            var normalized = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
-            var casing = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
-                ? StringComparison.OrdinalIgnoreCase
-                : StringComparison.Ordinal;
-            var known = CurrentSolution.Projects.FirstOrDefault(project =>
-                string.Equals(Path.GetDirectoryName(project.FilePath), normalized, casing));
-            return known?.Id ?? Add(normalized);
-        }
-
-        /// <summary>
-        /// The step after an add that the workspace doesn't do: each symbol reference that a loaded project
-        /// satisfies becomes a project reference.
-        /// </summary>
-        public void SynchronizeReferences(bool keepSymbolReferences = false)
-        {
-            var matches =
-                from project in CurrentSolution.Projects
-                from symbol in project.SymbolReferences
-                from target in CurrentSolution.Projects
-                where target.ProjectDefinition is { } app && app.AppId == symbol.AppId
-                    && symbol.IsSatisfiedBy(app.Publisher, app.Name, app.AppId, app.Version)
-                select (project.Id, Symbol: symbol, Reference: ReferenceTo(target.Id));
-
-            var solution = CurrentSolution;
-            foreach (var (id, symbol, reference) in matches.ToList())
-            {
-                if (!solution.GetProject(id)!.ProjectReferences.Contains(reference))
-                    solution = solution.AddProjectReference(id, reference);
-                if (!keepSymbolReferences)
-                    solution = solution.RemoveSymbolReference(id, symbol);
-            }
-
-            Assert.True(TryApplyChanges(solution));
-        }
-
-        public void ReplaceText(ProjectId id, string oldText, string newText)
-        {
-            foreach (var document in Project(id).Documents)
-            {
-                var text = File.ReadAllText(document.FilePath!);
-                if (text.Contains(oldText, StringComparison.Ordinal))
-                {
-                    OnDocumentTextChanged(
-                        document.Id,
-                        SourceText.From(text.Replace(oldText, newText, StringComparison.Ordinal)),
-                        PreservationMode.PreserveValue);
-                }
-            }
-        }
+        var info = CreateInfo(folder);
+        Apply(_workspace.CurrentSolution.AddProject(info));
+        return info.Id;
     }
+
+    private ProjectInfo CreateInfo(string folder)
+    {
+        var info = _workspace.CreateProject(
+            folder, File.ReadAllText(Path.Combine(folder, "app.json")), [PackageCache(folder)], [], []);
+        return info.WithDocuments(ProjectLoader.EnumerateAlFiles(folder)
+            .Select(file => ProjectLoader.CreateDocumentInfo(info.Id, file, File.ReadAllText(file))));
+    }
+
+    private void Apply(Solution solution) => Assert.True(_workspace.TryApplyChanges(solution));
 }

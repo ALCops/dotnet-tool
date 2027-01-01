@@ -143,9 +143,14 @@ internal static partial class AlCompiler
 /// </summary>
 internal sealed class AlCompilerFactAttribute : FactAttribute
 {
-    public AlCompilerFactAttribute()
-    {
-        if (!AlCompiler.IsAvailable && !AlMcpFixture.RequireAlMcp)
-            Skip = "alc is not available here (BC DevTools not found).";
-    }
+    public AlCompilerFactAttribute() => Skip = SkipReason;
+
+    internal static string? SkipReason { get; } =
+        !AlCompiler.IsAvailable && !AlMcpFixture.RequireAlMcp ? "alc is not available here (BC DevTools not found)." : null;
+}
+
+/// <summary><see cref="AlCompilerFactAttribute"/> for a theory.</summary>
+internal sealed class AlCompilerTheoryAttribute : TheoryAttribute
+{
+    public AlCompilerTheoryAttribute() => Skip = AlCompilerFactAttribute.SkipReason;
 }
