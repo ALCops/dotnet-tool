@@ -58,12 +58,45 @@ internal sealed class TwoDocumentFixProvider(string secondFileName) : CodeFixPro
                     .WithDocumentText(document.Id, text.WithChanges(new TextChange(lineSpan, "")));
 
                 var second = solution.Projects.SelectMany(p => p.Documents)
-                    .Single(d => string.Equals(Path.GetFileName(d.FilePath), secondFileName, StringComparison.OrdinalIgnoreCase));
+                    .Single(d => Path.GetFileName(d.FilePath) == secondFileName);
                 var secondText = (await second.GetTextAsync(ct)).ToString();
                 return solution.WithDocumentText(second.Id, SourceText.From(secondText + Comment + "\n"));
             }, Key),
             context.Diagnostics[0]);
         return Task.CompletedTask;
+    }
+}
+
+/// <summary>
+/// A test-only LC0020 fix that removes the line of the occurrence. Its <see cref="FixAllProvider"/> works per
+/// document and removes the line of every diagnostic it is given for that document, as the ALCops providers
+/// that do not use the batch fixer do.
+/// </summary>
+internal sealed class PerDocumentFixProvider : CodeFixProvider
+{
+    public override ImmutableArray<string> FixableDiagnosticIds => ["LC0020"];
+
+    public override Task RegisterCodeFixesAsync(CodeFixContext context)
+    {
+        context.RegisterCodeFix(
+            CodeAction.Create("Remove the line", async ct =>
+                (await RemoveLinesAsync(context.Document, [context.Diagnostics[0]], ct)).Project.Solution, "per-doc"),
+            context.Diagnostics[0]);
+        return Task.CompletedTask;
+    }
+
+    public override FixAllProvider GetFixAllProvider() => FixAllProvider.Create(async (context, document, _) =>
+        await RemoveLinesAsync(document, await context.GetDocumentDiagnosticsAsync(document), context.CancellationToken));
+
+    private static async Task<Document> RemoveLinesAsync(
+        Document document, ImmutableArray<Diagnostic> diagnostics, CancellationToken ct)
+    {
+        var text = await document.GetTextAsync(ct);
+        return document.WithText(text.WithChanges(diagnostics
+            .Select(d => text.Lines.GetLineFromPosition(d.Location.SourceSpan.Start).SpanIncludingLineBreak)
+            .Distinct()
+            .OrderBy(span => span.Start)
+            .Select(span => new TextChange(span, ""))));
     }
 }
 
