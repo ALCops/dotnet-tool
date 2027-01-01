@@ -647,6 +647,29 @@ public sealed class CompileDiagnosticsParserTests
         Assert.Null(CompileDiagnosticsParser.FindContainingProject("/ws/App/src/X.al", projects));
     }
 
+    // --- NotLoadedWarning ---
+
+    [CaseSensitivityFact(caseSensitive: true)]
+    public void NotLoadedWarning_NamesTheFolderThatAlmcpLoadedInsteadWhereTheFileSystemIsCaseSensitive()
+    {
+        string[] projects = ["/ws/lib", "/ws/app", "/ws/APP"];
+
+        var warning = CompileDiagnosticsParser.NotLoadedWarning("/ws/APP", projects);
+
+        Assert.NotNull(warning);
+        Assert.Contains("did not load '/ws/APP'", warning);
+        Assert.Contains("'/ws/app'", warning);
+        Assert.Null(CompileDiagnosticsParser.NotLoadedWarning("/ws/app", projects));
+        Assert.Null(CompileDiagnosticsParser.NotLoadedWarning("/ws/lib", projects));
+
+        // almcp compares the entries as they are written, so a trailing separator makes it load both.
+        Assert.Null(CompileDiagnosticsParser.NotLoadedWarning("/ws/APP", ["/ws/app/", "/ws/APP"]));
+    }
+
+    [CaseSensitivityFact(caseSensitive: false)]
+    public void NotLoadedWarning_AnotherCasingIsTheSameFolderWhereTheFileSystemIgnoresCase() =>
+        Assert.Null(CompileDiagnosticsParser.NotLoadedWarning(@"C:\ws\APP", [@"C:\ws\app"]));
+
     // --- BuildWarnings ---
 
     [Fact]

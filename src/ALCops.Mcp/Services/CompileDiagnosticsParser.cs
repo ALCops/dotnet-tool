@@ -212,7 +212,7 @@ public static partial class CompileDiagnosticsParser
     /// The innermost of <paramref name="projectDirectories"/> that holds <paramref name="path"/>, or <c>null</c>.
     /// Two folders that differ only in case are two projects on Linux, but almcp loads only the first one: it
     /// de-duplicates <c>--projects</c> ignoring case. Until WP07 compiles in-process, <c>analyze</c> therefore
-    /// has no diagnostics for the second one.
+    /// has no diagnostics for the second one, and says so (<see cref="NotLoadedWarning"/>).
     /// </summary>
     public static string? FindContainingProject(string path, IReadOnlyList<string> projectDirectories)
     {
@@ -255,6 +255,25 @@ public static partial class CompileDiagnosticsParser
             warnings.Add($"{droppedUnlocated} diagnostic(s) without a file location were excluded by the scope filter; call analyze without scope arguments to see them.");
 
         return warnings;
+    }
+
+    /// <summary>
+    /// The warning that almcp did not load <paramref name="project"/>, one of <paramref name="projectDirectories"/>,
+    /// because it loaded a folder that differs from it only in case, or <c>null</c> when it did load it. Without it,
+    /// the answer for a project that was never compiled looks like that of a project without diagnostics.
+    /// </summary>
+    public static string? NotLoadedWarning(string project, IReadOnlyList<string> projectDirectories)
+    {
+        // As almcp does with --projects: the first of the entries that are equal ignoring case.
+        var loaded = projectDirectories.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (loaded.Exists(p => ProjectScope.PathComparer.Equals(ProjectScope.Normalize(p), project)))
+            return null;
+
+        var other = loaded.Find(p => ProjectScope.Normalize(p).Equals(project, StringComparison.OrdinalIgnoreCase));
+        return other is null
+            ? null
+            : $"almcp did not load '{project}', so its diagnostics are missing: almcp ignores case in project folders and already has '{other}', " +
+              "which differs from it only in case. Rename one of the two folders, or start the server with only this one.";
     }
 
     public static AnalyzeResult Build(string project, IReadOnlyList<AnalyzeDiagnostic> filteredSorted, int limit, IReadOnlyList<string> warnings)
