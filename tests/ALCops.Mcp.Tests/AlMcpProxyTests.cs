@@ -206,28 +206,40 @@ public sealed class AlMcpFixture : IAsyncLifetime
             .GetCustomAttributes<AssemblyMetadataAttribute>()
             .FirstOrDefault(a => a.Key == "BcToolsPath")?.Value;
 
-        string? found = null;
+        return ChooseBcToolsPath(built, FindBcToolsPath, AppContext.BaseDirectory);
+    }
+
+    private static string? FindBcToolsPath()
+    {
         try
         {
-            found = BcToolsLocator.ResolveToolsDirectory();
+            return BcToolsLocator.ResolveToolsDirectory();
         }
         catch (InvalidOperationException)
         {
             // No DevTools besides those of the build.
+            return null;
         }
-
-        return ChooseBcToolsPath(built, found, AppContext.BaseDirectory);
     }
 
     /// <summary>
     /// The first of the two folders that exists and has the compiler version of <paramref name="testOutput"/>, else the
-    /// first that exists.
+    /// first that exists. <paramref name="find"/> logs the folder it finds, so it is called only when
+    /// <paramref name="built"/> does not match.
     /// </summary>
-    internal static string? ChooseBcToolsPath(string? built, string? found, string testOutput)
+    internal static string? ChooseBcToolsPath(string? built, Func<string?> find, string testOutput)
     {
-        string[] folders = [.. new[] { built, found }.OfType<string>().Where(Directory.Exists)];
         var version = CompilerVersion(testOutput);
-        return folders.FirstOrDefault(folder => CompilerVersion(folder) == version) ?? folders.FirstOrDefault();
+        if (Matches(built))
+            return built;
+
+        var found = find();
+        if (Matches(found))
+            return found;
+
+        return new[] { built, found }.FirstOrDefault(Directory.Exists);
+
+        bool Matches(string? folder) => Directory.Exists(folder) && CompilerVersion(folder) == version;
     }
 
     /// <summary>The file version of the compiler in <paramref name="folder"/>, null when there is none.</summary>

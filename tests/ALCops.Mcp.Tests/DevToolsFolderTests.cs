@@ -47,7 +47,20 @@ public sealed class DevToolsFolderTests : IDisposable
         var built = CreatePackage("1.0.0", OneVersion);
         var found = CreatePackage("2.0.0-beta", OneVersion);
 
-        Assert.Equal(built, AlMcpFixture.ChooseBcToolsPath(built, found, output));
+        Assert.Equal(built, AlMcpFixture.ChooseBcToolsPath(built, () => found, output));
+    }
+
+    [Fact]
+    public void WhenTheFolderOfTheBuildMatches_NoOtherIsLookedFor()
+    {
+        var output = CreateFolder("output", OneVersion);
+        var built = CreatePackage("1.0.0", OneVersion);
+        var searches = 0;
+
+        AlMcpFixture.ChooseBcToolsPath(built, () => { searches++; return null; }, output);
+
+        // The search logs the folder it finds, which this run would not use.
+        Assert.Equal(0, searches);
     }
 
     [Fact]
@@ -57,7 +70,7 @@ public sealed class DevToolsFolderTests : IDisposable
         var built = CreatePackage("1.0.0", OneVersion);
         var found = CreatePackage("2.0.0-beta", OtherVersion);
 
-        Assert.Equal(found, AlMcpFixture.ChooseBcToolsPath(built, found, output));
+        Assert.Equal(found, AlMcpFixture.ChooseBcToolsPath(built, () => found, output));
     }
 
     [Fact]
@@ -66,7 +79,7 @@ public sealed class DevToolsFolderTests : IDisposable
         var output = CreateFolder("output", OneVersion);
         var found = CreatePackage("2.0.0-beta", OtherVersion);
 
-        Assert.Equal(found, AlMcpFixture.ChooseBcToolsPath(Path.Combine(_root, "1.0.0"), found, output));
+        Assert.Equal(found, AlMcpFixture.ChooseBcToolsPath(Path.Combine(_root, "1.0.0"), () => found, output));
     }
 
     [Fact]
@@ -76,12 +89,12 @@ public sealed class DevToolsFolderTests : IDisposable
         var built = CreatePackage("1.0.0", OneVersion);
         var found = CreatePackage("2.0.0-beta", OneVersion);
 
-        Assert.Equal(built, AlMcpFixture.ChooseBcToolsPath(built, found, output));
+        Assert.Equal(built, AlMcpFixture.ChooseBcToolsPath(built, () => found, output));
     }
 
     [Fact]
     public void WithoutAnyFolder_ThereIsNone() =>
-        Assert.Null(AlMcpFixture.ChooseBcToolsPath(built: null, found: null, CreateFolder("output", OneVersion)));
+        Assert.Null(AlMcpFixture.ChooseBcToolsPath(built: null, () => null, CreateFolder("output", OneVersion)));
 
     private string CreatePackage(string version, string compiler) =>
         CreateFolder(Path.Combine(version, "tools", "net10.0", "any"), compiler);
