@@ -15,14 +15,18 @@ internal static class ToolErrors
     internal static CallToolResult Invalid(string message) =>
         Build(new ToolError(ToolErrorCode.Invalid, message));
 
-    /// <summary>Nothing matched; <paramref name="reason"/> is written by name.</summary>
+    /// <summary>
+    /// Nothing matched; <paramref name="reason"/> is written by name. <paramref name="detail"/> names the
+    /// dependencies that could not be loaded (<see cref="DependencyLoadFailures.DescribeAsync"/>).
+    /// </summary>
     internal static CallToolResult NotFound(
         FixNotFoundReason reason,
         string message,
         string? filePath = null,
         string? diagnosticId = null,
-        IReadOnlyList<CodeFixInfo>? candidates = null) =>
-        Build(new ToolError(ToolErrorCode.NotFound, message, reason.ToString(), candidates, filePath, diagnosticId));
+        IReadOnlyList<CodeFixInfo>? candidates = null,
+        string? detail = null) =>
+        Build(new ToolError(ToolErrorCode.NotFound, message, reason.ToString(), candidates, filePath, diagnosticId, detail));
 
     /// <summary>Several distinct fixes apply; the caller has to pick one of <paramref name="candidates"/>.</summary>
     internal static CallToolResult Ambiguous(

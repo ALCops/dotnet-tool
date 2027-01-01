@@ -120,7 +120,8 @@ public sealed class ApplyFixAllTool
                     return ToolErrors.NotFound(reason,
                         ToolErrors.NotFoundMessage(reason, diagnosticId, filePath, equivalenceKey: equivalenceKey),
                         filePath, diagnosticId,
-                        reason == FixNotFoundReason.NoFixForEquivalenceKey ? result.Candidates : null);
+                        reason == FixNotFoundReason.NoFixForEquivalenceKey ? result.Candidates : null,
+                        detail: await DependencyLoadFailures.DescribeAsync(session, reason, cancellationToken));
 
                 case FixAllStatus.Ambiguous:
                     return ToolErrors.Ambiguous(
