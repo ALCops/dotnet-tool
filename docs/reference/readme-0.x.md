@@ -94,7 +94,7 @@ Every native tool reports a failure the same way: the MCP result has `isError: t
 | `reason` | For `NotFound`, `Unavailable`, and a `Faulted` write. |
 | `candidates` | For `Ambiguous` and `NotFound` / `NoFixForEquivalenceKey`: `[{ equivalenceKey, title, providerName }]`. |
 | `filePath`, `diagnosticId` | When the error concerns one file or rule. |
-| `detail` | For `NotFound` when packages of dependencies could not be loaded (the compiler's errors, one per line, at most five and a count of the rest), `Faulted` from an exception (its full type name) and `Unavailable` / `AlmcpCallFailed` (the text almcp returned). |
+| `detail` | For `NotFound` with reason `NoDiagnosticAtPosition`, `NoFixForDiagnostic`, `NoFixForEquivalenceKey` or `UnsupportedFix` when packages of dependencies could not be loaded (the compiler's errors, one per line, at most five and a count of the rest), `Faulted` from an exception (its full type name) and `Unavailable` / `AlmcpCallFailed` (the text almcp returned). |
 
 | `error` | Meaning | What to do | `reason` |
 |---------|---------|------------|----------|
