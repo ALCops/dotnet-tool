@@ -243,7 +243,7 @@ jobs:
           dotnet-version: 10.0.x
 
       - name: Download test build
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: test-build-${{ matrix.os }}
           path: test-build
@@ -379,7 +379,7 @@ jobs:
         if: inputs.publish-report
 
       - name: Download all test results
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: test-results-*
           path: test-results
