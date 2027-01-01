@@ -17,11 +17,17 @@ internal sealed record ReportedDiagnostic(string File, int Line, int Column, str
 {
     public override string ToString() => $"{File}({Line},{Column}): {Severity} {Id}";
 
-    /// <summary>The diagnostics of an in-process compilation that the compiler prints, in the shape of the compiler's output.</summary>
-    public static IReadOnlyList<ReportedDiagnostic> From(string projectPath, IEnumerable<Diagnostic> diagnostics) =>
+    /// <summary>
+    /// The diagnostics of an in-process compilation that the compiler prints, in the shape of the compiler's output. The
+    /// ruleset comes before the filter on hidden ones: it can raise a hidden rule, and it can hide a rule.
+    /// </summary>
+    public static IReadOnlyList<ReportedDiagnostic> From(
+        string projectPath, IEnumerable<Diagnostic> diagnostics, Dictionary<string, RuleAction>? ruleActions = null) =>
         Sorted(diagnostics
-            .Where(d => d.Severity != DiagnosticSeverity.Hidden && !d.IsSuppressed)
-            .Select(d => From(projectPath, d)));
+            .Where(d => !d.IsSuppressed)
+            .Select(d => (Diagnostic: d, Severity: SeverityOf(d, ruleActions)))
+            .Where(d => d.Severity is not (null or DiagnosticSeverity.Hidden))
+            .Select(d => From(projectPath, d.Diagnostic, Word(d.Severity!.Value))));
 
     /// <summary>A fixed order that keeps duplicates: a diagnostic reported twice is not the same as one reported once.</summary>
     public static IReadOnlyList<ReportedDiagnostic> Sorted(IEnumerable<ReportedDiagnostic> diagnostics) =>
@@ -39,11 +45,14 @@ internal sealed record ReportedDiagnostic(string File, int Line, int Column, str
         Path.GetRelativePath(projectPath, Path.GetFullPath(path, projectPath)).Replace('\\', '/');
 
     /// <summary>The word <c>alc</c> prints for a severity.</summary>
-    public static string Word(DiagnosticSeverity severity) => severity.ToString().ToLowerInvariant();
+    private static string Word(DiagnosticSeverity severity) => severity.ToString().ToLowerInvariant();
 
-    private static ReportedDiagnostic From(string projectPath, Diagnostic diagnostic)
+    /// <summary>The severity with the ruleset applied; null when the ruleset turns the rule off.</summary>
+    private static DiagnosticSeverity? SeverityOf(Diagnostic diagnostic, Dictionary<string, RuleAction>? ruleActions) =>
+        RulesetFilter.IsSuppressed(ruleActions, diagnostic.Id, out var severity) ? null : severity ?? diagnostic.Severity;
+
+    private static ReportedDiagnostic From(string projectPath, Diagnostic diagnostic, string severity)
     {
-        var severity = Word(diagnostic.Severity);
         // Not Location.IsInSource: a diagnostic about app.json has a position in that file.
         var span = diagnostic.Location.GetLineSpan();
         if (string.IsNullOrEmpty(span.Path))
@@ -74,6 +83,7 @@ internal static partial class AlCompiler
         string projectPath, string packagePath, IEnumerable<string>? analyzers = null, string? assemblyProbingPath = null,
         string? packageCachePath = null, string? rulesetPath = null, CancellationToken ct = default)
     {
+        Assert.True(IsAvailable, "alc is not available: BC DevTools not found.");
         var startInfo = new ProcessStartInfo(DotnetHost.Resolve())
         {
             RedirectStandardOutput = true,

@@ -56,8 +56,8 @@ public sealed class ParityTests : IDisposable
 
     [ParityTheory]
     [InlineData("Dependency", "DependencyMgt.al(1,16): info AA0247")]
-    [InlineData("AppJsonOptionsProject", "SuppressWarnings.al(7,26): warning AL0432")]
-    public async Task AnAppWithoutDependenciesAgrees(string fixture, string expected)
+    [InlineData("AppJsonOptionsProject", "SuppressWarnings.al(7,26): warning AL0432", "OptionsTable.al(1,13): error PTE0004")]
+    public async Task AnAppWithoutDependenciesAgrees(string fixture, params string[] expected)
     {
         var project = CopyFixture(fixture);
 
@@ -80,15 +80,12 @@ public sealed class ParityTests : IDisposable
         var package = Path.Combine(packageCache, "ALCops_Dependency_1.0.0.0.app");
         Assert.Empty(await AlCompiler.CompileAsync(dependency, package, ct: _cts.Token));
 
-        if (load is LoadDependency.First)
-            await _sessions.GetOrLoadProjectAsync(dependency, _cts.Token);
         if (load is LoadDependency.Last)
-        {
             await _sessions.GetOrLoadProjectAsync(consumer, _cts.Token);
-            await _sessions.GetOrLoadProjectAsync(dependency, _cts.Token);
-        }
+        var loaded = load is LoadDependency.Never ? null : await _sessions.GetOrLoadProjectAsync(dependency, _cts.Token);
 
         await AssertParityAsync(consumer, packageCache, "ConsumerMgt.al(8,25): warning PC0037");
+        await AssertCompiledAgainstAsync(consumer, loaded);
     }
 
     /// <summary>
@@ -107,12 +104,27 @@ public sealed class ParityTests : IDisposable
     }
 
     /// <summary>
-    /// <paramref name="expected"/> are diagnostics that <c>al compile</c> must report, so that a comparison in which
-    /// neither side finds the symbols or runs the analyzers does not pass.
+    /// That the consumer has its dependency as a project, or as a package when <paramref name="dependency"/> is null, and
+    /// not as both. The diagnostics are the same either way, so the comparison does not show it.
+    /// </summary>
+    private async Task AssertCompiledAgainstAsync(string consumer, ProjectSession? dependency)
+    {
+        var project = (await _sessions.GetOrLoadProjectAsync(consumer, _cts.Token)).GetProject();
+
+        Assert.Equal(
+            dependency is null ? [] : [dependency.ProjectId],
+            project.ProjectReferences.Select(reference => reference.ProjectId));
+        Assert.Equal(
+            dependency is null ? ["Dependency"] : [],
+            project.SymbolReferences.Select(reference => reference.Name));
+    }
+
+    /// <summary>
+    /// <paramref name="expected"/> are diagnostics that <c>al compile</c> must report, at least one of them of an
+    /// analyzer, so that a comparison in which neither side finds the symbols or runs the analyzers does not pass.
     /// </summary>
     private async Task AssertParityAsync(string project, string? packageCache, params string[] expected)
     {
-        Assert.True(AlCompiler.IsAvailable, "alc is not available: BC DevTools not found.");
         WriteSettings(project, packageCache);
 
         var ruleset = Path.Combine(project, Ruleset);
@@ -149,19 +161,12 @@ public sealed class ParityTests : IDisposable
         var ofAnalyzers = await new CompilationWithAnalyzers(compilation, analyzers.GetAllAnalyzers(), null!, _cts.Token)
             .GetAnalyzerDiagnosticsAsync(_cts.Token);
 
-        return ReportedDiagnostic.Sorted(
-            ReportedDiagnostic.From(project, compilation.GetDiagnostics(_cts.Token))
-                .Concat(ReportedDiagnostic.From(project, CompilationWithAnalyzers.GetEffectiveDiagnostics(ofAnalyzers, compilation)))
-                .Select(d => ApplyRuleset(d, analyzers.RuleActions))
-                .OfType<ReportedDiagnostic>());
-    }
-
-    /// <summary>The tool keeps the ruleset apart from the compilation; null is a rule that it turns off.</summary>
-    private static ReportedDiagnostic? ApplyRuleset(ReportedDiagnostic diagnostic, Dictionary<string, RuleAction>? ruleActions)
-    {
-        if (RulesetFilter.IsSuppressed(ruleActions, diagnostic.Id, out var severity))
-            return null;
-        return severity is null ? diagnostic : diagnostic with { Severity = ReportedDiagnostic.Word(severity.Value) };
+        // The tool keeps the ruleset apart from the compilation.
+        return ReportedDiagnostic.From(
+            project,
+            compilation.GetDiagnostics(_cts.Token)
+                .Concat(CompilationWithAnalyzers.GetEffectiveDiagnostics(ofAnalyzers, compilation)),
+            analyzers.RuleActions);
     }
 
     private string CopyFixture(string name)
