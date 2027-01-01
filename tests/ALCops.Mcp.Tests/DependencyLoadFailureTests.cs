@@ -1,3 +1,7 @@
+using System.Security.AccessControl;
+using System.Security.Principal;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using ALCops.Mcp.Models;
 using ALCops.Mcp.Services;
 using ALCops.Mcp.Tests.Spikes;
@@ -85,6 +89,58 @@ public sealed class DependencyLoadFailureTests : IDisposable
         var result = await GetFixesAsync(project, "ConsumerMgt.al", UseValidate, 8, 25);
 
         Assert.Contains(PackageName, Assert.Single(DetailLines(result, "NoDiagnosticAtPosition")), StringComparison.Ordinal);
+    }
+
+    /// <summary>The compilation stays incomplete until the server restarts, whatever happens to the file.</summary>
+    [AlCompilerFact]
+    public async Task GetFixes_DamagedPackageMovedAfterTheLoad_StaysInDetail()
+    {
+        var project = CopyFixture("DependencyConsumer");
+        var package = await BuildPackageAsync("Dependency", Path.Combine(CreatePackageCache(project), PackageName));
+        await StandardOutputGuardTests.DamageSymbolsAsync(package);
+        var before = DetailLines(
+            await GetFixesAsync(project, "ConsumerMgt.al", UseValidate, 8, 25), "NoDiagnosticAtPosition");
+
+        File.Move(package, package + ".moved");
+
+        Assert.Equal(before, DetailLines(
+            await GetFixesAsync(project, "ConsumerMgt.al", UseValidate, 8, 25), "NoDiagnosticAtPosition"));
+
+        // An edit gives a new compilation, which reuses what the first one loaded.
+        await File.AppendAllTextAsync(Path.Combine(project, "ConsumerMgt.al"), "\n// edited\n", _cts.Token);
+        Assert.Equal(before, DetailLines(
+            await GetFixesAsync(project, "ConsumerMgt.al", UseValidate, 8, 25), "NoDiagnosticAtPosition"));
+    }
+
+    /// <summary>The compiler has the same AL1023 for a folder that it cannot list: the cause of the AL1022.</summary>
+    [Fact]
+    public async Task GetFixes_UnreadablePackageCache_NamesTheFolderAndTheDependency()
+    {
+        var project = CopyFixture("DependencyConsumer");
+        var packageCache = CreateFolder("denied");
+        SetPackageCachePaths(project, packageCache);
+        using var _ = DenyListing(packageCache);
+
+        var detail = DetailLines(
+            await GetFixesAsync(project, "ConsumerMgt.al", UseValidate, 8, 25), "NoDiagnosticAtPosition");
+
+        Assert.Contains($" {packageCache} ", Assert.Single(detail, l => l.StartsWith("AL1023: ", StringComparison.Ordinal)), StringComparison.Ordinal);
+        AssertNamesTheDependency([.. detail.Where(l => !l.StartsWith("AL1023: ", StringComparison.Ordinal))]);
+    }
+
+    /// <summary>The counterpart of the test above: nothing is missing, because the other package cache is complete.</summary>
+    [AlCompilerFact]
+    public async Task GetFixes_UnreadablePackageCacheNextToACompleteOne_HasNoDetail()
+    {
+        var project = CopyFixture("DependencyConsumer");
+        var packageCache = CreateFolder("denied");
+        var complete = CreateFolder("complete");
+        await BuildPackageAsync("Dependency", Path.Combine(complete, PackageName));
+        SetPackageCachePaths(project, packageCache, complete);
+        using var _ = DenyListing(packageCache);
+
+        ToolResultAssert.Ok(await GetFixesAsync(project, "ConsumerMgt.al", UseValidate, 8, 25));
+        AssertNoDetail(await GetFixesAsync(project, "ConsumerMgt.al", UseValidate, 1, 1), "NoDiagnosticAtPosition");
     }
 
     [Fact]
@@ -181,10 +237,24 @@ public sealed class DependencyLoadFailureTests : IDisposable
             reason);
     }
 
-    /// <summary>Every reason, including the ones that the real analyzers cannot produce.</summary>
+    /// <summary>
+    /// Every reason, including the ones that the real analyzers cannot produce. A new reason fails the first
+    /// assertion: decide whether missing symbols can explain it, and add it to one of the lists.
+    /// </summary>
     [Fact]
     public async Task Detail_IsOnlyForAReasonThatDependsOnTheSymbols()
     {
+        FixNotFoundReason[] withDetail =
+        [
+            FixNotFoundReason.NoDiagnosticAtPosition, FixNotFoundReason.NoFixForDiagnostic,
+            FixNotFoundReason.NoFixForEquivalenceKey, FixNotFoundReason.UnsupportedFix,
+        ];
+        FixNotFoundReason[] withoutDetail =
+        [
+            FixNotFoundReason.NoFixProvider, FixNotFoundReason.FileNotInProject, FixNotFoundReason.NoAnalyzerForRule,
+            FixNotFoundReason.SuppressedByRuleset, FixNotFoundReason.SuppressedByPragma,
+        ];
+        Assert.Equal(Enum.GetValues<FixNotFoundReason>(), withDetail.Concat(withoutDetail).Order());
         var session = await _sessions.GetOrLoadProjectAsync(CreateProjectWithEmptyPackageFile(), _cts.Token);
 
         var described = new List<FixNotFoundReason>();
@@ -194,12 +264,7 @@ public sealed class DependencyLoadFailureTests : IDisposable
                 described.Add(reason);
         }
 
-        Assert.Equal(
-            [
-                FixNotFoundReason.NoDiagnosticAtPosition, FixNotFoundReason.NoFixForDiagnostic,
-                FixNotFoundReason.NoFixForEquivalenceKey, FixNotFoundReason.UnsupportedFix,
-            ],
-            described);
+        Assert.Equal(withDetail, described);
     }
 
     [Fact]
@@ -300,6 +365,57 @@ public sealed class DependencyLoadFailureTests : IDisposable
 
     private static string CreatePackageCache(string project) =>
         Directory.CreateDirectory(Path.Combine(project, ".alpackages")).FullName;
+
+    private string CreateFolder(string name) => Directory.CreateDirectory(Path.Combine(_root, name)).FullName;
+
+    private static void SetPackageCachePaths(string project, params string[] paths)
+    {
+        var file = Path.Combine(project, ".vscode", "settings.json");
+        var settings = JsonNode.Parse(File.ReadAllText(file))!;
+        settings["al.packageCachePath"] = JsonSerializer.SerializeToNode(paths);
+        File.WriteAllText(file, settings.ToJsonString());
+    }
+
+    /// <summary>Takes away the right to list <paramref name="folder"/> until the result is disposed.</summary>
+    private static Undo DenyListing(string folder)
+    {
+        Undo undo;
+        if (OperatingSystem.IsWindows())
+        {
+            using var user = WindowsIdentity.GetCurrent();
+            var deny = new FileSystemAccessRule(user.User!, FileSystemRights.ListDirectory, AccessControlType.Deny);
+            var directory = new DirectoryInfo(folder);
+            var security = directory.GetAccessControl();
+            security.AddAccessRule(deny);
+            directory.SetAccessControl(security);
+            undo = new Undo(() =>
+            {
+                if (!OperatingSystem.IsWindows())
+                    return;
+                security.RemoveAccessRule(deny);
+                directory.SetAccessControl(security);
+            });
+        }
+        else
+        {
+            var mode = File.GetUnixFileMode(folder);
+            File.SetUnixFileMode(folder, UnixFileMode.None);
+            undo = new Undo(() =>
+            {
+                if (!OperatingSystem.IsWindows())
+                    File.SetUnixFileMode(folder, mode);
+            });
+        }
+
+        // The control, which fails for root on Linux and macOS.
+        Assert.Throws<UnauthorizedAccessException>(() => Directory.GetFiles(folder));
+        return undo;
+    }
+
+    private sealed class Undo(Action action) : IDisposable
+    {
+        public void Dispose() => action();
+    }
 
     private static void SetDependencies(string project, int count) =>
         TestAnalyzers.SetAppJson(project, "dependencies", "[" + string.Join(",", Enumerable.Range(1, count).Select(i =>
