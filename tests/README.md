@@ -21,3 +21,11 @@ The failure message shows the received and the verified text, and the test write
 ### A changed snapshot is a contract change
 
 The same pull request contains the changed `.verified.txt` file and a line under `[Unreleased]` in [CHANGELOG.md](../CHANGELOG.md), and the change stays additive within 1.x (D23).
+
+## Parity tests
+
+`ALCops.Mcp.Tests/Parity/ParityTests.cs` compiles each parity fixture with the tool and with `alc`, the compiler that `al compile` runs, and compares every diagnostic ([D12](../docs/adr/0012-build-parity-with-the-real-compiler-comes-first.md)). A failure lists what only one of the two reports.
+
+The fixture `MicrosoftSymbolsProject` depends on Microsoft's apps. The first test run downloads their symbols, about 7 MB, from Microsoft's public NuGet feeds to `~/.alcops/test-symbols/<BC version>/` ([D28](../docs/adr/0028-parity-fixtures-declare-dependencies-and-ci-downloads-symbols.md)). Delete the folder to download them again. When the download fails, its test is skipped and says why. `ALCOPS_TESTS_REQUIRE_PARITY=1` makes the parity tests fail instead of skip; CI sets it on every leg.
+
+To move to another BC version, change `application`, `platform` and the version of the dependency in the fixture's `app.json` to versions that the feeds have. `application` is also the version of everything that Microsoft's apps depend on. CI's cache key follows from the file.
