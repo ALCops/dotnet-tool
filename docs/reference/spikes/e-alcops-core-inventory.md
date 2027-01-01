@@ -126,9 +126,9 @@ Details that a port can miss:
 - An entry is found by its exact name first, then by its file name behind `/` or `\`. In `platform`, the path has backslashes (Measured).
 - In the VSIX, `extension/bin/` is tried first and `extension/bin/Analyzers/` second, by exact path.
 - Any failure in step 1 leads to step 2, an unreachable host too. In step 2 only a failed download leads on. A `core` without the VSIX or the DLL is an error (Code).
-- The query string goes along to `core` and to the built `platform` URL (Measured), but not to a relative `platformUrl` from the manifest (Code).
+- The query string goes along to `core` and to the built `platform` URL (Measured), but not to a `platformUrl` from the manifest, relative or absolute (Code: `resolvePlatformUrl` in `detectors/bc-artifact.ts` returns an `https://` value unchanged, and the package test "uses full https platformUrl from manifest as-is" confirms it).
 - **A token in the URL ends up in the output**, because the full URL, query string included, is part of:
-  - `details`, by every route except a relative `platformUrl` (Code: `detectors/bc-artifact.ts`).
+  - `details`, by every route except a `platformUrl` from the manifest, relative or absolute (Code: `detectors/bc-artifact.ts`). A port that appended it there could send the token to another host.
   - The log. `detect-tfm` shows it, and the targets of redirects, only with `--verbose`. `download` always logs the input of `--detect-using` (Code: `detectors/bc-artifact.ts`, `bc-artifact-url.ts`, `http-range.ts`, `download/download-command.ts`).
   - Errors and warnings: `Invalid BC artifact URL format: … URL: <url>` (Measured), and `HTTP <status> for <url>`, which is the error for `platform` and is inside the `[warn] Manifest not available (…)` line for the manifest (Code: `http-range.ts`). `bc-artifact-url.ts` builds the same message for `core`, but the detector drops it (Code).
 
@@ -446,9 +446,9 @@ WP12 takes a line for each. **Decided** follows from a record. **Proposed** is f
 | 3 | `Error: <message>` on stderr | The error envelope on stderr | Decided: D25 |
 | 4 | Runs on Node 20 | Needs .NET 10 | Decided: D5 |
 | 5 | `nuget-devtools` gives `net8.0` for DevTools 18 | `net10.0`, as documented | Proposed |
-| 6 | AL 5 to 12 is `net4.8` | `netstandard2.0` where `Analyzers/` has it, as in 0.1.2 | Proposed |
+| 6 | AL 5 to 12 is `net4.8` | `netstandard2.0` where `Analyzers/` has it, as in 0.1.2 | Proposed, for the routes that read a VSIX: `bc-artifact` and `marketplace`. `compiler-path` reads the DLLs it is given, so a `bin/` folder of AL 5 to 12 stays `net4.8` there; whether 6 covers it is for WP11 |
 | 7 | For a `net<major>.0` target and for `net3.1`, a higher framework can be chosen | The same or a lower one, then `netstandard2.1`. `FindBestLibFolder` does that from `net5.0` up, but not for `net3.1`. A `netstandard` target keeps the upward match within its major: `netstandard2.0` gets `netstandard2.1` | Proposed |
-| 8 | `net4.x`, also typed as `net48`, gets `net8.0` or `netstandard2.1` analyzers | An error that says there are none for it | Proposed |
+| 8 | `net4.x`, also typed as `net48`, gets `net8.0` or `netstandard2.1` analyzers | An error that says there are none for it | Proposed, together with 6: without 6, `download --detect-using` fails for every compiler of AL 5 to 12, an on-premises BC 23.5 artifact URL for example, where 0.2.0 installs `net8.0` analyzers today |
 | 9 | `--detect-using <folder>` fails | Works, as documented | Proposed |
 | 10 | Different channel names per command, and two meanings of `prerelease` | All names everywhere, the old ones included. WP11 decides whether Marketplace `prerelease` stays "newest pre-release" or becomes "newest of all" | Proposed |
 | 11 | `Server did not return Content-Length header` for an unknown version | An error that names the version or the URL | Proposed |
@@ -464,7 +464,7 @@ Number 5 costs a pipeline on the `net8.0` compiler of DevTools 18 a `--tfm net8.
 
 ### Number 12: parsing
 
-Both sides Measured, System.CommandLine 3.0.1 with its default settings:
+Both sides Measured unless a cell says otherwise, System.CommandLine 3.0.1 with its default settings:
 
 | Input | `@alcops/core` 0.2.0 | System.CommandLine |
 |---|---|---|
@@ -474,6 +474,7 @@ Both sides Measured, System.CommandLine 3.0.1 with its default settings:
 | A repeated option: `--output a --output b` | The first counts | Error: `expects a single argument` |
 | A forgotten value: `--output --tfm net8.0` | The folder is `--tfm`, and the framework `net8.0` | Error, but only because `net8.0` is left over: `--tfm` is still taken as the folder |
 | An unknown option as a value: `--output --foo --tfm net8.0` | The folder is `--foo` | **The same**, no error |
+| A value that starts with `@`: `--output @nofile` | Taken literally (Code, not measured) | Error: `Response file not found 'nofile'`, because `@<file>` names a response file by default. WP11 decides whether response files stay or are disabled |
 
 So the default doesn't reject an option name in the place of an input or a value. If WP11 wants an error there too, that takes a custom validator on those arguments and options, for example one that refuses a value starting with `--` (Measured: a validator sees the value and can refuse it). That is a choice of this tool and not the default.
 
@@ -488,7 +489,8 @@ So the default doesn't reject an option name in the place of an input or a value
 - **`FindBestLibFolder` isn't a port** of `findMatchingTfmFolder`, and differences 7 and 8 alone don't make them one function. [The table](#choosing-the-folder-in-the-package) has the gaps. Before `download` can use it, it has to:
   - give `netstandard2.1` for `netcoreapp3.1`, as 0.2.0 does, and for `net3.1` (difference 7), where it finds nothing now;
   - refuse `net48` and `net472` like `net4.8` (difference 8), where it gives `net10.0` now;
-  - compare the major of `netstandard` too.
+  - compare the major of `netstandard` too;
+  - match case as 0.2.0 does, or at least return the folder's own name: `--tfm NET8.0` matches `net8.0` now and returns the requested spelling, where 0.2.0 reports no compatible folder.
 
   Otherwise `download` needs its own function.
 - **Port the nuget-devtools tests with real paths** (`tools/<tfm>/any/`), or the wrong ranking passes again.
