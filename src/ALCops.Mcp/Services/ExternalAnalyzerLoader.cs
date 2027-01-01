@@ -10,7 +10,7 @@ public sealed class ExternalAnalyzerLoader
 {
     private readonly BcToolsLocator _toolsLocator;
     private readonly Func<string?>? _provisionedFolder;
-    private readonly ConcurrentDictionary<string, LoadedAnalyzerAssembly> _cache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, LoadedAnalyzerAssembly> _cache = new(ProjectScope.PathComparer);
     private int _assemblyResolveRegistered;
 
     public ExternalAnalyzerLoader(BcToolsLocator toolsLocator)

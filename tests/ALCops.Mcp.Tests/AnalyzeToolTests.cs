@@ -380,6 +380,80 @@ public sealed class AnalyzeToolIntegrationTests(AnalyzeAlMcpFixture fixture, ITe
 
 }
 
+/// <summary>
+/// Two startup projects whose folders differ only in case. almcp loads only the first, so the answer for the
+/// second has no diagnostics and must say why (#149). An almcp of its own: the shared one has other projects.
+/// </summary>
+public sealed class AnalyzePathCasingTests(ITestOutputHelper output) : IDisposable
+{
+    private readonly string _root = Directory.CreateTempSubdirectory("alcops-analyze-casing-").FullName;
+
+    public void Dispose() => TestAnalyzers.TryDeleteDirectory(_root);
+
+    [CaseSensitiveAlMcpFact]
+    public async Task ProjectThatAlmcpDidNotLoad_HasAWarningThatNamesTheOtherFolder()
+    {
+        string lower = CopyProject("app"), upper = CopyProject("APP");
+        var (analyzerResolver, loader) = TestAnalyzers.CreateAnalyzerResolver();
+        var workspaceResolver = new WorkspaceStartupResolver(
+            analyzerResolver, loader, NullLogger<WorkspaceStartupResolver>.Instance, [lower, upper]);
+        var proxy = AlMcpFixture.CreateProxy(new CapturingLogger(), [lower, upper]);
+
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+            await proxy.StartAsync(cts.Token);
+            using var services = new ServiceCollection().AddSingleton(proxy).BuildServiceProvider();
+
+            async Task<AnalyzeResult> AnalyzeAsync(string? projectPath = null, string? filePath = null)
+            {
+                var result = await AnalyzeTool.Analyze(services, analyzerResolver, workspaceResolver,
+                    filePath: filePath, projectPath: projectPath, cancellationToken: cts.Token);
+                output.WriteLine(ToolResultAssert.Text(result));
+                return ToolResultAssert.OkAs<AnalyzeResult>(result);
+            }
+
+            var loaded = await AnalyzeAsync(projectPath: lower);
+            Assert.NotEmpty(loaded.Diagnostics);
+            Assert.DoesNotContain(loaded.Warnings ?? [], w => w.Contains("did not load", StringComparison.Ordinal));
+
+            foreach (var notLoaded in new[]
+            {
+                await AnalyzeAsync(projectPath: upper),
+                await AnalyzeAsync(filePath: Path.Combine(upper, "MyPage.al")),
+            })
+            {
+                Assert.Equal(upper, notLoaded.Project);
+                Assert.Empty(notLoaded.Diagnostics);
+                Assert.Contains(notLoaded.Warnings ?? [], w =>
+                    w.Contains($"did not load '{upper}'", StringComparison.Ordinal) && w.Contains($"'{lower}'", StringComparison.Ordinal));
+            }
+        }
+        finally
+        {
+            await proxy.DisposeBoundedAsync();
+        }
+    }
+
+    private string CopyProject(string folder)
+    {
+        var project = Path.Combine(_root, folder);
+        TestAnalyzers.CopyDirectory(TestAnalyzers.GetFixturePath("ApplyFixProject"), project);
+        TestAnalyzers.WriteAnalyzerSettings(project);
+        return project;
+    }
+}
+
+/// <summary>An <see cref="AlMcpFactAttribute"/> that runs only where the file system is case-sensitive.</summary>
+internal sealed class CaseSensitiveAlMcpFactAttribute : CaseSensitivityFactAttribute
+{
+    public CaseSensitiveAlMcpFactAttribute()
+        : base(caseSensitive: true)
+    {
+        Skip ??= new AlMcpFactAttribute().Skip;
+    }
+}
+
 public sealed class AnalyzeAlMcpFixture : IAsyncLifetime
 {
     public const string CollectionName = "almcp-analyze";

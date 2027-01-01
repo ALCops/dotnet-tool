@@ -565,8 +565,8 @@ public class ApplyFixAllToolTests
         Assert.Contains(fixable, merged);
     }
 
-    [Fact]
-    public void MergeUnfixed_WrittenPathsMatchCaseInsensitively()
+    [CaseSensitivityFact(caseSensitive: false)]
+    public void MergeUnfixed_PathsMatchInAnotherCasingWhereTheFileSystemIgnoresCase()
     {
         var fileBDiag = new FixAllUnfixedDiagnostic("C:\\Src\\FileB.al", 10, 1);
         var result = new FixAllResult(
@@ -578,6 +578,30 @@ public class ApplyFixAllToolTests
         var merged = ApplyFixAllTool.MergeUnfixed(result, ["c:\\src\\fileb.al"]);
 
         Assert.Empty(merged);
+
+        // Not written: a residual under a differently cased path is one of this file, so it is dropped.
+        var refused = ApplyFixAllTool.MergeUnfixed(
+            result with { Unfixed = [new("c:\\src\\fileb.al", 12, 1)] }, []);
+
+        Assert.Equal([fileBDiag], refused);
+    }
+
+    [CaseSensitivityFact(caseSensitive: true)]
+    public void MergeUnfixed_PathsThatDifferOnlyInCaseAreTwoFilesWhereTheFileSystemIsCaseSensitive()
+    {
+        var writtenResidual = new FixAllUnfixedDiagnostic("/src/FileA.al", 12, 1);
+        var unwrittenOriginal = new FixAllUnfixedDiagnostic("/src/filea.al", 20, 1);
+        var result = new FixAllResult(
+            FixAllStatus.Completed, "LC0001", 2, "Fix", "key",
+            [
+                new FixAllFileChange("/src/FileA.al", "old", "new", [new("/src/FileA.al", 10, 1)]),
+                new FixAllFileChange("/src/filea.al", "old", "new", [unwrittenOriginal]),
+            ],
+            [], [writtenResidual, new("/src/filea.al", 22, 1)]);
+
+        var merged = ApplyFixAllTool.MergeUnfixed(result, ["/src/FileA.al"]);
+
+        Assert.Equal([writtenResidual, unwrittenOriginal], merged);
     }
 
     [Fact]
@@ -589,7 +613,7 @@ public class ApplyFixAllToolTests
         // are reported instead. Untouched files keep their Unfixed entries unchanged.
         var fileAOriginal = new FixAllUnfixedDiagnostic("C:\\Src\\FileA.al", 10, 1);
         var fileAOther = new FixAllUnfixedDiagnostic("C:\\Src\\FileA.al", 20, 1);
-        var fileAResidual = new FixAllUnfixedDiagnostic("c:\\src\\filea.al", 12, 1);
+        var fileAResidual = new FixAllUnfixedDiagnostic("C:\\Src\\FileA.al", 12, 1);
         var fileBResidual = new FixAllUnfixedDiagnostic("C:\\Src\\FileB.al", 4, 1);
         var untouchedResidual = new FixAllUnfixedDiagnostic("C:\\Src\\FileC.al", 7, 3);
         var result = new FixAllResult(
