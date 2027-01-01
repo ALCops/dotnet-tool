@@ -703,6 +703,33 @@ public sealed class ProjectReloadTests : IDisposable
         Assert.Contains("AL1022", (await DiagnosticsAsync(await LoadAsync(project))).Select(d => d.Id));
     }
 
+    /// <summary>
+    /// A call that took its snapshot before a reload and compiles it after. The compiler looks up the package cache of
+    /// the project as it is in the workspace then, not in the snapshot, so the packages of the old cache do not reach
+    /// the shared loader.
+    /// </summary>
+    [AlCompilerFact]
+    public async Task ASnapshotFromBeforeAReload_LoadsNothingFromTheOldPackageCache()
+    {
+        var dependency = CopyFixture("Dependency");
+        var project = CopyFixture("DependencyConsumer");
+        var (old, current) = (Path.Combine(_root, "old"), Path.Combine(_root, "current"));
+        await BuildPackageAsync(dependency, Path.Combine(current, "dependency.app"));
+        await RenameTheProcedureAsync(dependency);
+        await BuildPackageAsync(dependency, Path.Combine(old, "dependency.app"));
+        SetSetting(project, "al.packageCachePath", old);
+        var session = await LoadAsync(project);
+        var snapshot = session.GetProject();
+        Assert.Equal([old], snapshot.PackageCachePaths);
+
+        SetSetting(project, "al.packageCachePath", current);
+        await LoadAsync(project);
+        var compilation = await session.Workspace.GetCompilationAsync(snapshot, _cts.Token);
+
+        Assert.Empty(ReportedDiagnostic.From(project, compilation.GetDiagnostics(_cts.Token)));
+        Assert.Empty(await DiagnosticsAsync(session));
+    }
+
     /// <summary>Two projects with one package cache, where each asks for another minimum version of the same app.</summary>
     [AlCompilerFact]
     public async Task APackageReplacedInASharedCache_IsUsedByBothProjects()
