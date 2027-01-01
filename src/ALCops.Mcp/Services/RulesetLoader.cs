@@ -8,6 +8,9 @@ public sealed class RulesetLoader
     private static readonly HttpClient HttpClient = new() { Timeout = TimeSpan.FromSeconds(15) };
     private readonly ConcurrentDictionary<(string Path, bool EnableExternal), CachedRuleset> _cache = new();
 
+    /// <summary>What a URL last answered. It stands in when the URL does not answer, so that local edits still apply then.</summary>
+    private readonly ConcurrentDictionary<string, RulesetDocument> _external = new();
+
     /// <summary>
     /// The merged rules, and the local files that they come from, the included ones too, with the stamp from before the
     /// read. The stamp is null for a file that did not exist or could not be read.
@@ -21,7 +24,8 @@ public sealed class RulesetLoader
     /// <summary>
     /// Loads a ruleset and all its included rulesets, returning a merged map of diagnosticId → action.
     /// Later rules override earlier ones. Local rules override included rulesets. Read again when one of its local
-    /// files has changed; a ruleset behind a URL only together with those.
+    /// files has changed; a ruleset behind a URL only together with those. When one of them cannot be read, for example
+    /// because it is being saved, the rules stay as they were: without it, a rule that the project switched off would be on.
     /// </summary>
     public async Task<Dictionary<string, RuleAction>> LoadAsync(string rulesetPath, bool enableExternalRulesets = true)
     {
@@ -31,12 +35,21 @@ public sealed class RulesetLoader
 
         var result = new Dictionary<string, RuleAction>(StringComparer.OrdinalIgnoreCase);
         var files = new Dictionary<string, FileStamp?>(ProjectScope.PathComparer);
-        await LoadRecursiveAsync(fullPath, result, enableExternalRulesets, new HashSet<string>(StringComparer.OrdinalIgnoreCase), files);
+        var complete = await LoadRecursiveAsync(
+            fullPath, result, enableExternalRulesets, new HashSet<string>(StringComparer.OrdinalIgnoreCase), files);
+        if (!complete && cached is not null)
+        {
+            Console.Error.WriteLine($"Warning: The rules of {fullPath} stay as they were until all its rulesets can be read.");
+            return cached.Rules;
+        }
+
         _cache[(fullPath, enableExternalRulesets)] = new CachedRuleset(result, files);
         return result;
     }
 
-    private static async Task LoadRecursiveAsync(
+    /// <summary>Merges the rules of a ruleset and of those it includes into <paramref name="mergedRules"/>.</summary>
+    /// <returns>False when a ruleset could not be read. One that does not exist has no rules.</returns>
+    private async Task<bool> LoadRecursiveAsync(
         string pathOrUrl,
         Dictionary<string, RuleAction> mergedRules,
         bool enableExternalRulesets,
@@ -44,7 +57,7 @@ public sealed class RulesetLoader
         Dictionary<string, FileStamp?> files)
     {
         if (!visited.Add(pathOrUrl))
-            return; // Prevent circular includes
+            return true; // Prevent circular includes
 
         // Before the read, so that a write in between counts as a change.
         if (!IsUrl(pathOrUrl))
@@ -54,6 +67,8 @@ public sealed class RulesetLoader
         try
         {
             doc = await ParseRulesetAsync(pathOrUrl, enableExternalRulesets);
+            if (doc is not null && IsUrl(pathOrUrl))
+                _external[pathOrUrl] = doc;
         }
         catch (Exception ex)
         {
@@ -62,11 +77,15 @@ public sealed class RulesetLoader
             // A locked file keeps its stamp when it can be read again.
             if (ex is IOException or UnauthorizedAccessException && !IsUrl(pathOrUrl))
                 files[pathOrUrl] = null;
-            return;
+
+            if (!_external.TryGetValue(pathOrUrl, out doc))
+                return false;
         }
 
         if (doc is null)
-            return;
+            return true;
+
+        var complete = true;
 
         // Apply generalAction as baseline (if specified)
         // generalAction is handled by callers when checking diagnostics —
@@ -97,7 +116,7 @@ public sealed class RulesetLoader
                     ? include.Path
                     : ResolveRelativePath(pathOrUrl, include.Path);
 
-                await LoadRecursiveAsync(resolvedPath, mergedRules, enableExternalRulesets, visited, files);
+                complete &= await LoadRecursiveAsync(resolvedPath, mergedRules, enableExternalRulesets, visited, files);
             }
         }
 
@@ -112,6 +131,8 @@ public sealed class RulesetLoader
                 }
             }
         }
+
+        return complete;
     }
 
     private static async Task<RulesetDocument?> ParseRulesetAsync(string pathOrUrl, bool enableExternalRulesets)

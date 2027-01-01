@@ -380,6 +380,74 @@ public sealed class ProjectReloadTests : IDisposable
         Assert.Same(rules, await loader.LoadAsync(ruleset));
     }
 
+    /// <summary>
+    /// A file that is being saved must not switch a rule on that the project has switched off: apply_fix_all would write
+    /// the fix. The rules stay as they were until every file can be read again.
+    /// </summary>
+    [Theory]
+    [InlineData("custom.ruleset.json", true)]
+    [InlineData("custom.ruleset.json", false)]
+    [InlineData("included.json", true)]
+    [InlineData("included.json", false)]
+    public async Task ARulesetThatCannotBeRead_KeepsTheRulesFromBefore(string file, bool locked)
+    {
+        static string Rule(string action) => $$"""{ "name": "Test", "rules": [{ "id": "{{PageRule}}", "action": "{{action}}" }] }""";
+        var folder = Directory.CreateDirectory(_root).FullName;
+        var (ruleset, changed) = (Path.Combine(folder, "custom.ruleset.json"), Path.Combine(folder, file));
+        await File.WriteAllTextAsync(ruleset,
+            """{ "name": "Test", "includedRuleSets": [{ "action": "Default", "path": "./included.json" }] }""", _cts.Token);
+        await File.WriteAllTextAsync(changed, Rule("None"), _cts.Token);
+        var loader = new RulesetLoader();
+        Assert.Equal(RuleAction.None, (await loader.LoadAsync(ruleset))[PageRule]);
+
+        await File.WriteAllTextAsync(changed, locked ? Rule("Warning") : """{ "name": "Test", "rules": [""", _cts.Token);
+        using (locked ? Lock(changed) : null)
+        {
+            for (var call = 0; call < 2; call++)
+                Assert.Equal(RuleAction.None, Assert.Single(await loader.LoadAsync(ruleset)).Value);
+        }
+
+        await File.WriteAllTextAsync(changed, Rule("Warning"), _cts.Token);
+        Assert.Equal(RuleAction.Warning, Assert.Single(await loader.LoadAsync(ruleset)).Value);
+    }
+
+    /// <summary>An external ruleset that does not answer keeps its own rules, and not those of the edited file.</summary>
+    [Fact]
+    public async Task AnExternalRulesetThatDoesNotAnswer_KeepsItsRulesAndTheEditApplies()
+    {
+        using var probe = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        probe.Start();
+        var url = $"http://localhost:{((System.Net.IPEndPoint)probe.LocalEndpoint).Port}/";
+        probe.Stop();
+        var ruleset = Path.Combine(Directory.CreateDirectory(_root).FullName, "custom.ruleset.json");
+        string Including(string action) =>
+            $$"""
+            {
+              "includedRuleSets": [{ "action": "Default", "path": "{{url}}external.json" }],
+              "rules": [{ "id": "LC0001", "action": "{{action}}" }]
+            }
+            """;
+        await File.WriteAllTextAsync(ruleset, Including("None"), _cts.Token);
+        var loader = new RulesetLoader();
+        using (var server = new System.Net.HttpListener())
+        {
+            server.Prefixes.Add(url);
+            server.Start();
+            var loading = loader.LoadAsync(ruleset);
+            var context = await server.GetContextAsync().WaitAsync(_cts.Token);
+            context.Response.Close(
+                System.Text.Encoding.UTF8.GetBytes($$"""{ "rules": [{ "id": "{{PageRule}}", "action": "None" }] }"""), willBlock: true);
+            Assert.Equal(RuleAction.None, (await loading)[PageRule]);
+        }
+
+        await File.WriteAllTextAsync(ruleset, Including("Warning"), _cts.Token);
+
+        var rules = await loader.LoadAsync(ruleset);
+        Assert.Equal(RuleAction.None, rules[PageRule]);
+        Assert.Equal(RuleAction.Warning, rules["LC0001"]);
+        Assert.Same(rules, await loader.LoadAsync(ruleset));
+    }
+
     [AlCompilerFact]
     public async Task AChangedPackageCachePath_IsUsedByTheNextCall()
     {
@@ -679,6 +747,8 @@ public sealed class ProjectReloadTests : IDisposable
         new("ConsumerMgt.al", 6, 24, "error", "AL0185"),
         new("ConsumerTableExt.al", 1, 51, "error", "AL0247"),
     ];
+
+    private static FileStream Lock(string file) => new(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
 
     private Task<ProjectSession> LoadAsync(string project) => _sessions.GetOrLoadProjectAsync(project, _cts.Token);
 
