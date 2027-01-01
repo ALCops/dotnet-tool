@@ -221,6 +221,27 @@ public sealed class DependencyLoadFailureTests : IDisposable
         AssertNoDetail(await GetFixesAsync(project, file, "LC0020", line, 17), reason);
     }
 
+    /// <summary>
+    /// The compiler reports removed package caches once per dependency too, and names them. With more than one folder
+    /// those errors have the same text without being equal.
+    /// </summary>
+    [Fact]
+    public async Task Detail_ListsTheSameFailureOnce_ForRemovedPackageCaches()
+    {
+        var project = CopyFixture("DependencyConsumer");
+        SetDependencies(project, 7);
+        var packageCaches = new[] { CreateFolder("first"), CreateFolder("second") };
+        SetPackageCachePaths(project, packageCaches);
+        _ = await _sessions.GetOrLoadProjectAsync(project, _cts.Token);
+        Assert.All(packageCaches, Directory.Delete);
+
+        var result = await GetFixesAsync(project, "ConsumerMgt.al", UseValidate, 8, 25);
+
+        var line = Assert.Single(DetailLines(result, "NoDiagnosticAtPosition"));
+        Assert.StartsWith("AL1045: ", line, StringComparison.Ordinal);
+        Assert.All(packageCaches, folder => Assert.Contains(folder, line, StringComparison.Ordinal));
+    }
+
     /// <summary>The package cache has nothing to do with these answers, and they come before any compilation.</summary>
     [Theory]
     [InlineData("ConsumerMgt.al", "ZZ9999", "NoFixProvider")]

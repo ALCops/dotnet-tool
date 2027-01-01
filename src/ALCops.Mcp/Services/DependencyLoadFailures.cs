@@ -53,7 +53,8 @@ internal static class DependencyLoadFailures
     }
 
     /// <summary>
-    /// The errors of <paramref name="reported"/> that are about a dependency, as <c>ID: text</c>, each on one line.
+    /// The errors of <paramref name="reported"/> that are about a dependency, as <c>ID: text</c>, each on one line
+    /// and listed once: the AL1045 of several package caches is a new, unequal error for every dependency.
     /// Looks at the files, so it has to be called when the references load and not again for the same errors.
     /// </summary>
     public static IReadOnlyList<string> Describe(ImmutableArray<Diagnostic> reported)
@@ -64,7 +65,8 @@ internal static class DependencyLoadFailures
             .. reported
                 .Where(d => d.Id != InvalidPackageFile || d.Arguments is not [string path]
                     || (Directory.Exists(path) ? somethingNotFound : HasReadableManifest(path)))
-                .Select(d => $"{d.Id}: {d.GetMessage().ReplaceLineEndings(" ")}"),
+                .Select(d => $"{d.Id}: {d.GetMessage().ReplaceLineEndings(" ")}")
+                .Distinct(StringComparer.Ordinal),
         ];
 
         // An AL1023 can be about something else than a dependency. The compiler looks for one by the manifests of all
