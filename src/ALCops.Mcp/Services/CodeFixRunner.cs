@@ -128,7 +128,7 @@ public sealed class CodeFixRunner
 
                 // A rename: the document would have to move, which is not an in-place write.
                 if (after.FilePath is not string afterPath
-                    || !string.Equals(Path.GetFullPath(afterPath), Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase))
+                    || !ProjectScope.PathComparer.Equals(Path.GetFullPath(afterPath), Path.GetFullPath(path)))
                 {
                     return null;
                 }
@@ -398,8 +398,8 @@ public sealed class CodeFixRunner
 
         var diagnosticsByFile = diagnostics
             .Where(d => d.Location.SourceTree?.FilePath is not null)
-            .GroupBy(d => Path.GetFullPath(d.Location.SourceTree!.FilePath!), StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(g => g.Key, g => (IReadOnlyList<FixAllUnfixedDiagnostic>)[.. g.Select(ToLocation)], StringComparer.OrdinalIgnoreCase);
+            .GroupBy(d => Path.GetFullPath(d.Location.SourceTree!.FilePath!), ProjectScope.PathComparer)
+            .ToDictionary(g => g.Key, g => (IReadOnlyList<FixAllUnfixedDiagnostic>)[.. g.Select(ToLocation)], ProjectScope.PathComparer);
 
         var changes = collected
             .Select(c => new FixAllFileChange(
@@ -500,7 +500,7 @@ public sealed class CodeFixRunner
             .Where(d => !d.IsSuppressed && d.Id == diagnosticId && !RulesetFilter.IsSuppressed(ruleActions, d.Id, out _))
             .Where(d => filePath is null
                 || (d.Location.SourceTree?.FilePath is string fp
-                    && Path.GetFullPath(fp).Equals(filePath, StringComparison.OrdinalIgnoreCase)))];
+                    && ProjectScope.PathComparer.Equals(Path.GetFullPath(fp), filePath)))];
     }
 
     /// <summary>
@@ -539,7 +539,7 @@ public sealed class CodeFixRunner
             .Where(d => !d.IsSuppressed && d.Id == diagnosticId && !RulesetFilter.IsSuppressed(ruleActions, d.Id, out _))
             .Where(d => filePath is null
                 || (d.Location.SourceTree?.FilePath is string fp
-                    && Path.GetFullPath(fp).Equals(filePath, StringComparison.OrdinalIgnoreCase)));
+                    && ProjectScope.PathComparer.Equals(Path.GetFullPath(fp), filePath)));
 
         return [.. remaining.Select(ToLocation)];
     }
@@ -567,7 +567,7 @@ public sealed class CodeFixRunner
             _all = diagnostics;
             _byFilePath = diagnostics
                 .Where(d => d.Location.SourceTree?.FilePath is not null)
-                .ToLookup(d => Path.GetFullPath(d.Location.SourceTree!.FilePath!), StringComparer.OrdinalIgnoreCase);
+                .ToLookup(d => Path.GetFullPath(d.Location.SourceTree!.FilePath!), ProjectScope.PathComparer);
         }
 
         public override Task<IEnumerable<Diagnostic>> GetDocumentDiagnosticsAsync(
@@ -629,7 +629,7 @@ public sealed class CodeFixRunner
         var diagnostics = effectiveDiagnostics
             .Where(d => d.Id == diagnosticId
                 && d.Location.SourceTree?.FilePath is string fp
-                && Path.GetFullPath(fp).Equals(Path.GetFullPath(documentPath), StringComparison.OrdinalIgnoreCase))
+                && ProjectScope.PathComparer.Equals(Path.GetFullPath(fp), Path.GetFullPath(documentPath)))
             .ToImmutableArray();
 
         var (hit, suppressed) = MatchPosition(diagnostics, StartOf, d => d.IsSuppressed, line, column);

@@ -6,7 +6,7 @@ namespace ALCops.Mcp.Services;
 public sealed class RulesetLoader
 {
     private static readonly HttpClient HttpClient = new() { Timeout = TimeSpan.FromSeconds(15) };
-    private readonly ConcurrentDictionary<string, Dictionary<string, RuleAction>> _cache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, Dictionary<string, RuleAction>> _cache = new(ProjectScope.PathComparer);
 
     /// <summary>
     /// Loads a ruleset and all its included rulesets, returning a merged map of diagnosticId → action.
@@ -19,7 +19,10 @@ public sealed class RulesetLoader
             return cached;
 
         var result = new Dictionary<string, RuleAction>(StringComparer.OrdinalIgnoreCase);
-        await LoadRecursiveAsync(fullPath, result, enableExternalRulesets, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+
+        // Holds URLs of external rulesets too. One comparer is enough: at worst, a URL in two casings is read twice.
+        var visited = new HashSet<string>(ProjectScope.PathComparer);
+        await LoadRecursiveAsync(fullPath, result, enableExternalRulesets, visited);
         _cache[fullPath] = result;
         return result;
     }

@@ -175,19 +175,19 @@ public static partial class CompileDiagnosticsParser
             else
             {
                 if (filter.FilePath is not null &&
-                    !d.FilePath.Equals(filter.FilePath, StringComparison.OrdinalIgnoreCase))
+                    !d.FilePath.Equals(filter.FilePath, ProjectScope.PathComparison))
                 {
                     continue;
                 }
 
                 if (filter.FolderPath is not null &&
-                    !d.FilePath.StartsWith(filter.FolderPath + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                    !d.FilePath.StartsWith(filter.FolderPath + Path.DirectorySeparatorChar, ProjectScope.PathComparison))
                 {
                     continue;
                 }
 
                 if (filter.ProjectPath is not null &&
-                    !d.FilePath.StartsWith(filter.ProjectPath + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                    !d.FilePath.StartsWith(filter.ProjectPath + Path.DirectorySeparatorChar, ProjectScope.PathComparison))
                 {
                     continue;
                 }
@@ -208,6 +208,12 @@ public static partial class CompileDiagnosticsParser
         return (result, droppedUnlocated);
     }
 
+    /// <summary>
+    /// The innermost of <paramref name="projectDirectories"/> that holds <paramref name="path"/>, or <c>null</c>.
+    /// Two folders that differ only in case are two projects on Linux, but almcp loads only the first one: it
+    /// de-duplicates <c>--projects</c> ignoring case. Until WP07 compiles in-process, <c>analyze</c> therefore
+    /// has no diagnostics for the second one.
+    /// </summary>
     public static string? FindContainingProject(string path, IReadOnlyList<string> projectDirectories)
     {
         string? best = null;
@@ -218,8 +224,8 @@ public static partial class CompileDiagnosticsParser
             if (project.Length <= bestLen)
                 continue;
 
-            if (path.Equals(project, StringComparison.OrdinalIgnoreCase) ||
-                path.StartsWith(project + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            if (path.Equals(project, ProjectScope.PathComparison) ||
+                path.StartsWith(project + Path.DirectorySeparatorChar, ProjectScope.PathComparison))
             {
                 best = project;
                 bestLen = project.Length;
