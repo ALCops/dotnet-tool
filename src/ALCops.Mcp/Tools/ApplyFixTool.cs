@@ -90,7 +90,7 @@ public sealed class ApplyFixTool
             {
                 return ToolErrors.NotFound(reason,
                     outcome.MessageOverride
-                        ?? ToolErrors.NotFoundMessage(reason, diagnosticId, filePath, line, column, equivalenceKey),
+                        ?? ToolError.NotFoundMessage(reason, diagnosticId, filePath, line, column, equivalenceKey),
                     filePath, diagnosticId,
                     reason == FixNotFoundReason.NoFixForEquivalenceKey ? outcome.Candidates : null,
                     detail: await DependencyLoadFailures.DescribeAsync(session, reason, cancellationToken));

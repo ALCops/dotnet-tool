@@ -49,7 +49,7 @@ public sealed class GetFixesTool
             if (lookup.NotFoundReason is { } reason)
             {
                 return ToolErrors.NotFound(reason,
-                    ToolErrors.NotFoundMessage(reason, diagnosticId, filePath, line, column),
+                    ToolError.NotFoundMessage(reason, diagnosticId, filePath, line, column),
                     filePath, diagnosticId,
                     detail: await DependencyLoadFailures.DescribeAsync(session, reason, cancellationToken));
             }

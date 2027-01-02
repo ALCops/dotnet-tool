@@ -119,7 +119,7 @@ public sealed class ApplyFixAllTool
                 case FixAllStatus.NotFound:
                     var reason = result.NotFoundReason!.Value;
                     return ToolErrors.NotFound(reason,
-                        ToolErrors.NotFoundMessage(reason, diagnosticId, filePath, equivalenceKey: equivalenceKey),
+                        ToolError.NotFoundMessage(reason, diagnosticId, filePath, equivalenceKey: equivalenceKey),
                         filePath, diagnosticId,
                         reason == FixNotFoundReason.NoFixForEquivalenceKey ? result.Candidates : null,
                         detail: await DependencyLoadFailures.DescribeAsync(session, reason, cancellationToken));
