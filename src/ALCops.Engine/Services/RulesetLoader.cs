@@ -168,7 +168,7 @@ internal sealed class RulesetLoader
         return JsonSerializer.Deserialize<RulesetDocument>(json, RulesetJsonOptions);
     }
 
-    private static bool IsUrl(string pathOrUrl) =>
+    internal static bool IsUrl(string pathOrUrl) =>
         pathOrUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
         || pathOrUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
 
