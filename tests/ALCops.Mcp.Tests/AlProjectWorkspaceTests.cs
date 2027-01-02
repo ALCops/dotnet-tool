@@ -871,14 +871,14 @@ public sealed class AlProjectWorkspaceTests : IDisposable
     /// <summary>
     /// The gate covers the second reference manager too. This pins a behavior of 30.x: a project with a project
     /// reference gets the symbols of its packages there from a second manager, which knows the loaded projects, and
-    /// asking for load errors does not load that one. The lookup across modules after the load loop of
-    /// <see cref="AlProjectWorkspace.GetCompilationAsync"/> does. Without it, the second manager loads on first use,
+    /// asking for load errors does not load that one. The lookup across modules in the load loop of
+    /// <see cref="AlProjectWorkspace.GetCompilationAsync"/>, one per project, does. Without it, the second manager loads on first use,
     /// outside the gate, and finds the package that came back after the gate was released: AL0133 at (8,28) instead
     /// of AL0185. On 18.x the symbols come from the manager that the load errors load, so the test passes there
     /// without the lookup too.
     /// </summary>
     [AlCompilerFact]
-    public async Task TheLookupAfterTheLoadLoop_LoadsTheSecondReferenceManagerInsideTheGate()
+    public async Task TheLookupInTheLoadLoop_LoadsTheSecondReferenceManagerInsideTheGate()
     {
         var dependencyPath = CopyFixture("Dependency");
         var consumerPath = await CreateConsumerOfAPackageThatUsesAsync(dependencyPath, UseTheTable);
@@ -1227,6 +1227,55 @@ public sealed class AlProjectWorkspaceTests : IDisposable
         AssertReferences(consumer, projects: [middle], symbols: []);
         Assert.Empty(await DiagnosticsAsync(consumer));
         Assert.Equal(middleFirst ? [] : [TableOfThePackage], await DiagnosticsAsync(middle));
+    }
+
+    /// <summary>
+    /// A project loads completely before the next one. The middle project has a project reference and lacks a package
+    /// that its later consumer has, so it does not find it, and the consumer passes an object that it does not know. On
+    /// 30.x the middle project has a second reference manager, which loads packages too. When that one loaded after the
+    /// packages of the consumer, it found them in the shared loader, and both projects looked clean. almcp 30.0.47
+    /// reports the same as here, with AL1045 for the missing folder. On 18.x the test passes either way, because there is
+    /// only one manager.
+    /// </summary>
+    [AlCompilerFact]
+    public async Task AChain_AMiddleProjectWithoutAPackageDoesNotGetItFromALaterConsumer()
+    {
+        const string MiddleId = "00000000-0000-0000-0000-0000000000f3";
+        const string OtherId = "00000000-0000-0000-0000-0000000000f4";
+        var onOther = DependencyOn(OtherId, "Other");
+        var otherPath = await CreateAppAsync(OtherId, "Other", "OtherMgt.al", "codeunit 50600 \"Other Mgt.\" { }");
+        var middlePath = await CreateAppAsync(MiddleId, "Middle", "MiddleMgt.al", """
+            codeunit 50610 "Middle Mgt."
+            {
+                procedure Use(var OtherMgt: Codeunit "Other Mgt.")
+                begin
+                end;
+            }
+            """, DependencyOn("00000000-0000-0000-0000-000000000006", "Dependency"), onOther);
+        var consumerPath = await CreateAppAsync(Guid.NewGuid().ToString(), "Last Consumer", "LastConsumer.al", """
+            codeunit 50620 "Last Consumer"
+            {
+                procedure Call()
+                var
+                    OtherMgt: Codeunit "Other Mgt.";
+                    MiddleMgt: Codeunit "Middle Mgt.";
+                begin
+                    MiddleMgt.Use(OtherMgt);
+                end;
+            }
+            """, DependencyOn(MiddleId, "Middle"), onOther);
+        await BuildPackageAsync(otherPath, consumerPath, "other.app");
+
+        var dependency = await LoadAsync(CopyFixture("Dependency"));
+        var middle = await LoadAsync(middlePath);
+        var consumer = await LoadAsync(consumerPath);
+
+        AssertReferences(middle, projects: [dependency], symbols: ["Other"]);
+        AssertReferences(consumer, projects: [middle], symbols: ["Other"]);
+        var ofTheConsumer = await DiagnosticsAsync(consumer);
+        var ofTheMiddle = await DiagnosticsAsync(middle);
+        Assert.Equal([new("LastConsumer.al", 8, 23, "error", "AL0133")], ofTheConsumer);
+        Assert.Equal([new("", 0, 0, "error", "AL1021"), new("MiddleMgt.al", 3, 33, "error", "AL0185")], ofTheMiddle);
     }
 
     /// <summary>
@@ -1743,17 +1792,22 @@ public sealed class AlProjectWorkspaceTests : IDisposable
     }
 
     /// <summary>A project with <paramref name="dependencies"/> that uses none of them, so it only reports what it cannot load.</summary>
-    private async Task<string> CreateConsumerWithoutPackagesAsync(params string[] dependencies)
-    {
-        var consumer = CopyFixture("DependencyConsumer");
-        foreach (var file in ProjectLoader.EnumerateAlFiles(consumer))
-            File.Delete(file);
+    private Task<string> CreateConsumerWithoutPackagesAsync(params string[] dependencies) =>
+        CreateAppAsync(
+            Guid.NewGuid().ToString(), "Last Consumer", "LastConsumer.al", "codeunit 50400 \"Last Consumer\" { }", dependencies);
 
-        TestAnalyzers.SetAppJson(consumer, "id", $"\"{Guid.NewGuid()}\"");
-        TestAnalyzers.SetAppJson(consumer, "name", "\"Last Consumer\"");
-        TestAnalyzers.SetAppJson(consumer, "dependencies", $"[{string.Join(", ", dependencies)}]");
-        await File.WriteAllTextAsync(Path.Combine(consumer, "LastConsumer.al"), "codeunit 50400 \"Last Consumer\" { }", _cts.Token);
-        return consumer;
+    /// <summary>A project with one file and without packages.</summary>
+    private async Task<string> CreateAppAsync(string id, string name, string file, string text, params string[] dependencies)
+    {
+        var app = CopyFixture("DependencyConsumer");
+        foreach (var existing in ProjectLoader.EnumerateAlFiles(app))
+            File.Delete(existing);
+
+        TestAnalyzers.SetAppJson(app, "id", $"\"{id}\"");
+        TestAnalyzers.SetAppJson(app, "name", $"\"{name}\"");
+        TestAnalyzers.SetAppJson(app, "dependencies", $"[{string.Join(", ", dependencies)}]");
+        await File.WriteAllTextAsync(Path.Combine(app, file), text, _cts.Token);
+        return app;
     }
 
     /// <summary><c>DependencyPropagator</c> with the types of <c>Dependency</c> in its signatures, and without packages.</summary>
