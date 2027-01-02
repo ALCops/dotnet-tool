@@ -8,4 +8,4 @@ namespace ALCops.Engine.Models;
 /// an empty <c>diff</c> with the file listed means only line endings changed, unless
 /// <see cref="Truncated"/> is set, which means the first changed line alone exceeds the cap.
 /// </summary>
-public record FileChangeReport(string FilePath, string Diff, bool Truncated);
+internal record FileChangeReport(string FilePath, string Diff, bool Truncated);

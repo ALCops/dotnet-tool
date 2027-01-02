@@ -2,14 +2,14 @@ using System.Text.Json;
 
 namespace ALCops.Engine.Services;
 
-public enum AnalyzerSpecKind
+internal enum AnalyzerSpecKind
 {
     WellKnownBcCop,
     AnalyzerFolderRelative,
     DllPath
 }
 
-public sealed class AnalyzerSpec
+internal sealed class AnalyzerSpec
 {
     public AnalyzerSpecKind Kind { get; }
     public string RawValue { get; }

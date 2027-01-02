@@ -459,12 +459,12 @@ public sealed class AnalyzeAlMcpFixture : IAsyncLifetime
 {
     public const string CollectionName = "almcp-analyze";
 
-    public AlMcpProxy Proxy { get; private set; } = null!;
-    public CapturingLogger Logger { get; } = new();
+    internal AlMcpProxy Proxy { get; private set; } = null!;
+    internal CapturingLogger Logger { get; } = new();
     public string ProjA { get; private set; } = string.Empty;
     public string ProjB { get; private set; } = string.Empty;
-    public ProjectAnalyzerResolver AnalyzerResolver { get; private set; } = null!;
-    public WorkspaceStartupResolver WorkspaceResolver { get; private set; } = null!;
+    internal ProjectAnalyzerResolver AnalyzerResolver { get; private set; } = null!;
+    internal WorkspaceStartupResolver WorkspaceResolver { get; private set; } = null!;
     public IServiceProvider ServiceProvider { get; private set; } = null!;
 
     private string _tempRoot = string.Empty;

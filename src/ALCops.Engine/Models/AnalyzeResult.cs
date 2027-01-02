@@ -1,6 +1,6 @@
 namespace ALCops.Engine.Models;
 
-public record AnalyzeDiagnostic(
+internal record AnalyzeDiagnostic(
     string? FilePath,
     int? Line,
     int? Column,
@@ -10,11 +10,11 @@ public record AnalyzeDiagnostic(
     string Analyzer,
     bool HasFix);
 
-public record AnalyzeSummary(
+internal record AnalyzeSummary(
     IReadOnlyDictionary<string, int> BySeverity,
     IReadOnlyDictionary<string, int> ByAnalyzer);
 
-public record AnalyzeResult(
+internal record AnalyzeResult(
     string Project,
     int Count,
     int TotalCount,

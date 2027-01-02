@@ -11,10 +11,10 @@ namespace ALCops.Engine.Models;
 /// <c>apply_fix</c> maps <c>StaleFile</c> to the <c>Stale</c> error and every other kind to <c>Faulted</c>
 /// with <c>reason</c> = the kind.
 /// </param>
-public record FileWriteConflict(string FilePath, string Message, string Kind = FileWriteConflictKind.StaleFile);
+internal record FileWriteConflict(string FilePath, string Message, string Kind = FileWriteConflictKind.StaleFile);
 
 /// <summary>The values of <see cref="FileWriteConflict.Kind"/>.</summary>
-public static class FileWriteConflictKind
+internal static class FileWriteConflictKind
 {
     public const string StaleFile = "StaleFile";
     public const string UnsupportedEncoding = "UnsupportedEncoding";

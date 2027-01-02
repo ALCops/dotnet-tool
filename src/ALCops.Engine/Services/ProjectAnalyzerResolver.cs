@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace ALCops.Engine.Services;
 
-public sealed class ProjectAnalyzerResolver
+internal sealed class ProjectAnalyzerResolver
 {
     private readonly ExternalAnalyzerLoader _loader;
     private readonly RulesetLoader _rulesetLoader;

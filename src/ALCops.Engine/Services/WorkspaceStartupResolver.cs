@@ -8,7 +8,7 @@ namespace ALCops.Engine.Services;
 /// Resolved once at startup: which AL projects this server is working on, and the analyzer/ruleset
 /// configuration those projects declare.
 /// </summary>
-public sealed record WorkspaceStartupConfig(
+internal sealed record WorkspaceStartupConfig(
     IReadOnlyList<string> ProjectDirectories,
     IReadOnlyList<string> AnalyzerDllPaths,
     string? RulesetPath,
@@ -28,7 +28,7 @@ public sealed record WorkspaceStartupConfig(
 /// keeps <c>al_compile</c> and our own fix tools agreeing about which rules apply and which are
 /// suppressed.</para>
 /// </summary>
-public sealed class WorkspaceStartupResolver
+internal sealed class WorkspaceStartupResolver
 {
     private static readonly HashSet<string> ExcludedDirectoryNames = new(StringComparer.OrdinalIgnoreCase)
     {

@@ -8,7 +8,7 @@ namespace ALCops.Engine.Services;
 /// `al_compile` via the `--rulesetpath` the startup bridge hands it, so a rule suppressed by a
 /// ruleset is suppressed on both sides.
 /// </summary>
-public static class RulesetFilter
+internal static class RulesetFilter
 {
     /// <summary>
     /// Returns true if <paramref name="diagnosticId"/> is suppressed (RuleAction.None) by the given

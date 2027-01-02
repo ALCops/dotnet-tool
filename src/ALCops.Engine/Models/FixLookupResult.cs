@@ -6,7 +6,7 @@ namespace ALCops.Engine.Models;
 /// Why a fix lookup found nothing. Serialized by name as the <c>reason</c> of a <c>NotFound</c> error,
 /// so the member names are part of the tool contract.
 /// </summary>
-public enum FixNotFoundReason
+internal enum FixNotFoundReason
 {
     /// <summary>No loaded analyzer assembly registers a code fix provider for the rule.</summary>
     NoFixProvider,
@@ -32,14 +32,14 @@ public enum FixNotFoundReason
 }
 
 /// <summary>Outcome of <c>CodeFixRunner.GetFixesAsync</c>: either fixes, or the reason there are none.</summary>
-public record FixLookupResult(IReadOnlyList<CodeFixInfo> Fixes, FixNotFoundReason? NotFoundReason)
+internal record FixLookupResult(IReadOnlyList<CodeFixInfo> Fixes, FixNotFoundReason? NotFoundReason)
 {
     public static FixLookupResult Found(IReadOnlyList<CodeFixInfo> fixes) => new(fixes, null);
     public static FixLookupResult NotFound(FixNotFoundReason reason) => new([], reason);
 }
 
 /// <summary>Coarse-grained outcome of <c>CodeFixRunner.ApplyFixAsync</c>, mirroring <see cref="FixAllStatus"/>.</summary>
-public enum FixApplyStatus
+internal enum FixApplyStatus
 {
     /// <summary>A fix was chosen and computed; see <see cref="FixApplyResult.Fix"/>.</summary>
     Applied,
@@ -55,7 +55,7 @@ public enum FixApplyStatus
 /// and for <see cref="FixNotFoundReason.NoFixForEquivalenceKey"/>; empty otherwise.
 /// <see cref="MessageOverride"/>, when set, replaces the shared per-reason message of the <c>NotFound</c> error.
 /// </summary>
-public record FixApplyResult(
+internal record FixApplyResult(
     FixApplyStatus Status,
     CodeFixResult? Fix,
     FixNotFoundReason? NotFoundReason,

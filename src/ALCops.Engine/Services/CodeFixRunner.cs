@@ -7,7 +7,7 @@ using Microsoft.Dynamics.Nav.CodeAnalysis.Workspaces;
 
 namespace ALCops.Engine.Services;
 
-public sealed class CodeFixRunner
+internal sealed class CodeFixRunner
 {
     /// <summary>
     /// Gets available code fixes for a specific diagnostic at a location, or the reason there are none.

@@ -8,7 +8,7 @@ namespace ALCops.Engine.Models;
 /// <see cref="Error"/> and <see cref="Message"/> are always present; the optional fields are omitted
 /// when null. The parameter order is the JSON key order.
 /// </summary>
-public sealed record ToolError(
+internal sealed record ToolError(
     string Error,
     string Message,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Reason = null,
@@ -106,7 +106,7 @@ public sealed record ToolError(
 }
 
 /// <summary>The fixed vocabulary of <see cref="ToolError.Error"/>.</summary>
-public static class ToolErrorCode
+internal static class ToolErrorCode
 {
     /// <summary>The arguments are unusable as given; fix the call.</summary>
     public const string Invalid = "Invalid";
@@ -123,7 +123,7 @@ public static class ToolErrorCode
 }
 
 /// <summary>The <c>reason</c> values of an <see cref="ToolErrorCode.Unavailable"/> error.</summary>
-public static class UnavailableReason
+internal static class UnavailableReason
 {
     /// <summary>The server runs with <c>--no-proxy</c>.</summary>
     public const string NoProxy = "NoProxy";

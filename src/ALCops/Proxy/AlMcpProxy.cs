@@ -11,7 +11,7 @@ using ModelContextProtocol.Server;
 
 namespace ALCops.Mcp.Proxy;
 
-public sealed class AlMcpProxy : IAsyncDisposable
+internal sealed class AlMcpProxy : IAsyncDisposable
 {
     private readonly BcToolsLocator.AlMcpLaunch? _launch;
     private readonly WorkspaceStartupResolver _workspaceResolver;

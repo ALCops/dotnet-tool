@@ -6,7 +6,7 @@ using Microsoft.Dynamics.Nav.CodeAnalysis.Workspaces;
 
 namespace ALCops.Engine.Services;
 
-public sealed class ProjectLoader
+internal sealed class ProjectLoader
 {
     /// <summary>The compiler accepts both, comments with a warning.</summary>
     private static readonly JsonDocumentOptions AppJsonOptions = new()

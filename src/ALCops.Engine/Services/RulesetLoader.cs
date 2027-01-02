@@ -3,7 +3,7 @@ using System.Text.Json;
 
 namespace ALCops.Engine.Services;
 
-public sealed class RulesetLoader
+internal sealed class RulesetLoader
 {
     private static readonly HttpClient HttpClient = new() { Timeout = TimeSpan.FromSeconds(15) };
     private readonly ConcurrentDictionary<(string Path, bool EnableExternal), CachedRuleset> _cache = new(
@@ -230,7 +230,7 @@ public sealed class RulesetLoader
     }
 }
 
-public enum RuleAction
+internal enum RuleAction
 {
     Default,
     Error,

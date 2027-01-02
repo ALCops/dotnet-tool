@@ -4,7 +4,7 @@ namespace ALCops.Engine.Models;
 /// Coarse-grained outcome of an apply_fix_all request. <see cref="FixAllResult.Changes"/> and
 /// <see cref="FixAllResult.Unfixed"/> carry the fine-grained detail for the <see cref="Completed"/> case.
 /// </summary>
-public enum FixAllStatus
+internal enum FixAllStatus
 {
     /// <summary>The fix-all pass ran; see Changes/Unfixed for what happened (possibly zero changes).</summary>
     Completed,
@@ -16,10 +16,10 @@ public enum FixAllStatus
 }
 
 /// <summary>One file whose content changed (or would change, if dryRun) as a result of the fix-all pass.</summary>
-public record FixAllFileChange(string FilePath, string OriginalContent, string ModifiedContent, IReadOnlyList<FixAllUnfixedDiagnostic> Diagnostics);
+internal record FixAllFileChange(string FilePath, string OriginalContent, string ModifiedContent, IReadOnlyList<FixAllUnfixedDiagnostic> Diagnostics);
 
 /// <summary>A diagnostic matching the requested rule that no available fix could resolve.</summary>
-public record FixAllUnfixedDiagnostic(string FilePath, int Line, int Column);
+internal record FixAllUnfixedDiagnostic(string FilePath, int Line, int Column);
 
 /// <summary>The outcome of a fix-all request over one rule.</summary>
 /// <param name="Status">The coarse-grained outcome.</param>
@@ -34,7 +34,7 @@ public record FixAllUnfixedDiagnostic(string FilePath, int Line, int Column);
 /// </param>
 /// <param name="Unfixed">The occurrences that remain after the fix.</param>
 /// <param name="NotFoundReason">Set when <see cref="Status"/> is <see cref="FixAllStatus.NotFound"/>.</param>
-public record FixAllResult(
+internal record FixAllResult(
     FixAllStatus Status,
     string DiagnosticId,
     int DiagnosticsFound,

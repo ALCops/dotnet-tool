@@ -7,7 +7,7 @@ using ModelContextProtocol.Server;
 namespace ALCops.Mcp.Tools;
 
 [McpServerToolType]
-public sealed class ApplyFixTool
+internal sealed class ApplyFixTool
 {
     [McpServerTool(Name = "apply_fix", Title = ToolDescriptions.ApplyFixTitle,
         ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false),

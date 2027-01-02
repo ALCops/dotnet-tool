@@ -6,7 +6,7 @@ using Microsoft.Dynamics.Nav.CodeAnalysis.Diagnostics;
 
 namespace ALCops.Engine.Services;
 
-public sealed class ExternalAnalyzerLoader
+internal sealed class ExternalAnalyzerLoader
 {
     private readonly BcToolsLocator _toolsLocator;
     private readonly Func<string?>? _provisionedFolder;

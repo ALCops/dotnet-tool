@@ -7,7 +7,7 @@ namespace ALCops.Engine.Models;
 /// <see cref="EquivalenceKey"/> is the action's key, or <c>""</c> when the provider set none; pass it
 /// back verbatim.
 /// </summary>
-public record CodeFixInfo(
+internal record CodeFixInfo(
     string EquivalenceKey,
     string Title,
     string ProviderName);

@@ -10,7 +10,7 @@ namespace ALCops.Engine.Services;
 /// The AL VS Code extension is no longer probed; point <c>--devtools-path</c> at its
 /// <c>bin/&lt;platform&gt;</c> folder if needed.
 /// </summary>
-public sealed class BcToolsLocator
+internal sealed class BcToolsLocator
 {
     private const string MarkerDll = "Microsoft.Dynamics.Nav.CodeAnalysis.dll";
     private const string PackageId = "microsoft.dynamics.businesscentral.development.tools";

@@ -7,7 +7,7 @@ namespace ALCops.Engine.Services;
 
 internal sealed record TrackedDocument(DocumentId Id, FileStamp Stamp);
 
-public readonly record struct RefreshSummary(int Updated, int Added, int Removed)
+internal readonly record struct RefreshSummary(int Updated, int Added, int Removed)
 {
     public bool Any => Updated + Added + Removed > 0;
 }
@@ -17,7 +17,7 @@ public readonly record struct RefreshSummary(int Updated, int Added, int Removed
 /// refresh. It does not own the workspace, which holds the other projects as well; the
 /// <see cref="ProjectSessionManager"/> does.
 /// </summary>
-public sealed class ProjectSession : IDisposable
+internal sealed class ProjectSession : IDisposable
 {
     private volatile bool _disposed;
     private ImmutableDictionary<string, TrackedDocument> _documents;

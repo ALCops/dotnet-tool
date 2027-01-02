@@ -4,7 +4,7 @@ using Microsoft.Dynamics.Nav.CodeAnalysis.Diagnostics;
 
 namespace ALCops.Engine.Services;
 
-public interface IAnalyzerProvider
+internal interface IAnalyzerProvider
 {
     ImmutableArray<DiagnosticAnalyzer> GetAllAnalyzers();
     ImmutableArray<CodeFixProvider> GetAllCodeFixProviders();

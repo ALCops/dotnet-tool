@@ -1,7 +1,7 @@
 namespace ALCops.Engine.Models;
 
 /// <summary>Success result of <c>get_fixes</c>. <see cref="Fixes"/> is never empty.</summary>
-public record GetFixesResult(
+internal record GetFixesResult(
     string DiagnosticId,
     string FilePath,
     int Line,

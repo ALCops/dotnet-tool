@@ -32,7 +32,7 @@ namespace ALCops.Engine.Services;
 /// regular file and does not preserve Unix mode bits; both are accepted and out of scope.</para>
 /// <para>The stale-check → move window is best-effort; a concurrent writer can still slip in.</para>
 /// </remarks>
-public sealed class GuardedFileWriter
+internal sealed class GuardedFileWriter
 {
     internal const string TempSuffix = ".alcops.tmp";
 

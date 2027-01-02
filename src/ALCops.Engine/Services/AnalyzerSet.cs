@@ -4,7 +4,7 @@ using Microsoft.Dynamics.Nav.CodeAnalysis.Diagnostics;
 
 namespace ALCops.Engine.Services;
 
-public sealed class AnalyzerSet : IAnalyzerProvider
+internal sealed class AnalyzerSet : IAnalyzerProvider
 {
     private readonly ImmutableArray<DiagnosticAnalyzer> _analyzers;
     private readonly ImmutableArray<CodeFixProvider> _codeFixProviders;

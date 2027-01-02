@@ -14,7 +14,7 @@ namespace ALCops.Mcp.Tools;
 /// cannot reference. WP07 (#18) makes it an operation that analyzes in this process.
 /// </summary>
 [McpServerToolType]
-public sealed class AnalyzeTool
+internal sealed class AnalyzeTool
 {
     public const int DefaultLimit = 500;
 

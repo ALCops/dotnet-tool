@@ -1,6 +1,6 @@
 namespace ALCops.Engine.Models;
 
-public record RuleInfo(
+internal record RuleInfo(
     string Id,
     string Title,
     string Description,

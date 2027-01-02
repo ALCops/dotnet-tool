@@ -7,7 +7,7 @@ using ModelContextProtocol.Server;
 namespace ALCops.Mcp.Tools;
 
 [McpServerToolType]
-public sealed class GetFixesTool
+internal sealed class GetFixesTool
 {
     [McpServerTool(Name = "get_fixes", Title = ToolDescriptions.GetFixesTitle,
         ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false),

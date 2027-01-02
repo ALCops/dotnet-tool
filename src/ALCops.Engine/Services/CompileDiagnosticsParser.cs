@@ -4,11 +4,11 @@ using ALCops.Engine.Models;
 
 namespace ALCops.Engine.Services;
 
-public sealed record RawCompileDiagnostic(string Severity, string Code, string? Location, string Description);
+internal sealed record RawCompileDiagnostic(string Severity, string Code, string? Location, string Description);
 
-public readonly record struct ParsedLocation(string? Path, int? Line, int? Column);
+internal readonly record struct ParsedLocation(string? Path, int? Line, int? Column);
 
-public sealed record AnalyzeFilter(
+internal sealed record AnalyzeFilter(
     string? FilePath,
     string? FolderPath,
     string? ProjectPath,
@@ -17,7 +17,7 @@ public sealed record AnalyzeFilter(
     IReadOnlySet<string>? Analyzers,
     IReadOnlySet<string>? RuleIds);
 
-public static partial class CompileDiagnosticsParser
+internal static partial class CompileDiagnosticsParser
 {
     private static readonly JsonSerializerOptions ParseOptions = new() { PropertyNameCaseInsensitive = true };
 

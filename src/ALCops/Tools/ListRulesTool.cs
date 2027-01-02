@@ -7,7 +7,7 @@ using ModelContextProtocol.Server;
 namespace ALCops.Mcp.Tools;
 
 [McpServerToolType]
-public sealed class ListRulesTool
+internal sealed class ListRulesTool
 {
     [McpServerTool(Name = "list_rules", Title = ToolDescriptions.ListRulesTitle,
         ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false),

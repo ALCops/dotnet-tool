@@ -4,7 +4,7 @@ using Microsoft.Dynamics.Nav.CodeAnalysis.Diagnostics;
 
 namespace ALCops.Engine.Services;
 
-public sealed record LoadedAnalyzerAssembly(
+internal sealed record LoadedAnalyzerAssembly(
     string CopName,
     string DllPath,
     ImmutableArray<DiagnosticAnalyzer> Analyzers,

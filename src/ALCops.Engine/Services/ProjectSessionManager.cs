@@ -7,7 +7,7 @@ namespace ALCops.Engine.Services;
 /// <summary>
 /// Owns the one <see cref="AlProjectWorkspace"/> and hands out a <see cref="ProjectSession"/> per project in it.
 /// </summary>
-public sealed class ProjectSessionManager : IDisposable
+internal sealed class ProjectSessionManager : IDisposable
 {
     private readonly ProjectLoader _loader;
     private readonly AlProjectWorkspace _workspace = new();
