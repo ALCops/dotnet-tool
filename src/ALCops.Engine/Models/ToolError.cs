@@ -1,6 +1,6 @@
 using System.Text.Json.Serialization;
 
-namespace ALCops.Mcp.Models;
+namespace ALCops.Engine.Models;
 
 /// <summary>
 /// The single error envelope of every operation and native tool (with <c>isError: true</c> in MCP). Build one only

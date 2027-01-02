@@ -4,7 +4,7 @@ using Microsoft.Dynamics.Nav.CodeAnalysis.Diagnostics;
 using Microsoft.Dynamics.Nav.CodeAnalysis.Text;
 using Microsoft.Dynamics.Nav.CodeAnalysis.Workspaces;
 
-namespace ALCops.Mcp.Services;
+namespace ALCops.Engine.Services;
 
 public sealed class ProjectLoader
 {

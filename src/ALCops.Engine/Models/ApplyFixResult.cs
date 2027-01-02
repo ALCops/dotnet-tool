@@ -1,4 +1,4 @@
-namespace ALCops.Mcp.Models;
+namespace ALCops.Engine.Models;
 
 /// <summary>Success result of <c>apply_fix</c>. The parameter order is the JSON key order.</summary>
 /// <param name="Applied">Whether the changes were written; false on a dry run.</param>

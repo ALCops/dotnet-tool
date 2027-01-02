@@ -1,5 +1,6 @@
 using System.Text.Json;
-using ALCops.Mcp.Models;
+using ALCops.Engine;
+using ALCops.Engine.Models;
 using ModelContextProtocol.Protocol;
 
 namespace ALCops.Mcp.Tools;

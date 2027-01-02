@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace ALCops.Mcp;
+namespace ALCops.Engine;
 
 internal static class JsonDefaults
 {

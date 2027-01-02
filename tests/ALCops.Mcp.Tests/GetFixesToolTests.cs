@@ -1,6 +1,6 @@
 using System.Collections.Immutable;
-using ALCops.Mcp.Models;
-using ALCops.Mcp.Services;
+using ALCops.Engine.Models;
+using ALCops.Engine.Services;
 using ALCops.Mcp.Tools;
 using Microsoft.Dynamics.Nav.CodeAnalysis.CodeFixes;
 using ModelContextProtocol.Protocol;

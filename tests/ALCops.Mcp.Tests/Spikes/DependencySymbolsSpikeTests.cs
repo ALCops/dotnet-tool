@@ -1,11 +1,11 @@
-using ALCops.Mcp.Models;
-using ALCops.Mcp.Services;
+using ALCops.Engine.Models;
+using ALCops.Engine.Services;
 using ALCops.Mcp.Tools;
 using Microsoft.Dynamics.Nav.CodeAnalysis;
 using Microsoft.Dynamics.Nav.CodeAnalysis.Diagnostics;
 using ModelContextProtocol.Protocol;
 using Xunit;
-using ProjectLoader = ALCops.Mcp.Services.ProjectLoader;
+using ProjectLoader = ALCops.Engine.Services.ProjectLoader;
 using ProjectManifest = Microsoft.Dynamics.Nav.CodeAnalysis.CommandLine.ProjectManifest;
 
 namespace ALCops.Mcp.Tests.Spikes;

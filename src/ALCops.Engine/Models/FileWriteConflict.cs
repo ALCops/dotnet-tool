@@ -1,4 +1,4 @@
-namespace ALCops.Mcp.Models;
+namespace ALCops.Engine.Models;
 
 /// <summary>A file that a guarded write did not change (or restored), and why.</summary>
 /// <param name="FilePath">The full path of the file.</param>

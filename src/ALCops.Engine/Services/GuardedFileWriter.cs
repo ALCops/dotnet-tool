@@ -1,7 +1,7 @@
 using System.Text;
-using ALCops.Mcp.Models;
+using ALCops.Engine.Models;
 
-namespace ALCops.Mcp.Services;
+namespace ALCops.Engine.Services;
 
 /// <summary>
 /// The only code that writes <c>.al</c> files. Every write is guarded against stale content

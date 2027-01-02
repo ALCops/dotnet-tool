@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 
-namespace ALCops.Mcp.Services;
+namespace ALCops.Engine.Services;
 
 internal static class DotnetHost
 {

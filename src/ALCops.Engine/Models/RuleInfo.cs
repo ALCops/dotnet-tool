@@ -1,4 +1,4 @@
-namespace ALCops.Mcp.Models;
+namespace ALCops.Engine.Models;
 
 public record RuleInfo(
     string Id,

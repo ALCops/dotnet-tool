@@ -1,7 +1,7 @@
 using System.Text;
-using ALCops.Mcp.Models;
+using ALCops.Engine.Models;
 
-namespace ALCops.Mcp.Services;
+namespace ALCops.Engine.Services;
 
 /// <summary>
 /// The one place a diff is built: a line-based unified diff, hunks only (<c>@@ -a,b +c,d @@</c>

@@ -1,13 +1,13 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using ALCops.Mcp.Models;
-using ALCops.Mcp.Services;
+using ALCops.Engine.Models;
+using ALCops.Engine.Services;
 using ALCops.Mcp.Tests.Spikes;
 using ALCops.Mcp.Tools;
 using Microsoft.Dynamics.Nav.CodeAnalysis.Workspaces;
 using ModelContextProtocol.Protocol;
 using Xunit;
-using ProjectLoader = ALCops.Mcp.Services.ProjectLoader;
+using ProjectLoader = ALCops.Engine.Services.ProjectLoader;
 
 namespace ALCops.Mcp.Tests;
 

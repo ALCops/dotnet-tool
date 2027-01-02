@@ -3,7 +3,7 @@ using Microsoft.Dynamics.Nav.CodeAnalysis;
 using Microsoft.Dynamics.Nav.CodeAnalysis.Text;
 using Microsoft.Dynamics.Nav.CodeAnalysis.Workspaces;
 
-namespace ALCops.Mcp.Services;
+namespace ALCops.Engine.Services;
 
 internal sealed record TrackedDocument(DocumentId Id, FileStamp Stamp);
 

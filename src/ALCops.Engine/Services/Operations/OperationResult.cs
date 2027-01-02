@@ -1,7 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
-using ALCops.Mcp.Models;
+using ALCops.Engine.Models;
 
-namespace ALCops.Mcp.Services.Operations;
+namespace ALCops.Engine.Services.Operations;
 
 /// <summary>
 /// What an operation returns: its result model or a <see cref="ToolError"/>, never both and never neither (D2).

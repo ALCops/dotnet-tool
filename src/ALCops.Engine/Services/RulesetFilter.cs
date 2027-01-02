@@ -1,6 +1,6 @@
 using Microsoft.Dynamics.Nav.CodeAnalysis.Diagnostics;
 
-namespace ALCops.Mcp.Services;
+namespace ALCops.Engine.Services;
 
 /// <summary>
 /// Shared ruleset (RuleAction) suppression/override logic, used by CodeFixRunner across

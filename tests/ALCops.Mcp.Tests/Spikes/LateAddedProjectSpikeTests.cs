@@ -1,12 +1,12 @@
 using System.Diagnostics;
 using System.Text.Json.Nodes;
-using ALCops.Mcp.Services;
+using ALCops.Engine.Services;
 using Microsoft.Dynamics.Nav.CodeAnalysis;
 using Microsoft.Dynamics.Nav.CodeAnalysis.Text;
 using Microsoft.Dynamics.Nav.CodeAnalysis.Workspaces;
 using Xunit;
 using Xunit.Abstractions;
-using ProjectLoader = ALCops.Mcp.Services.ProjectLoader;
+using ProjectLoader = ALCops.Engine.Services.ProjectLoader;
 
 namespace ALCops.Mcp.Tests.Spikes;
 

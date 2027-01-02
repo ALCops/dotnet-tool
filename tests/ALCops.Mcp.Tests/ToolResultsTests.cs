@@ -1,5 +1,5 @@
-using ALCops.Mcp.Models;
-using ALCops.Mcp.Services.Operations;
+using ALCops.Engine.Models;
+using ALCops.Engine.Services.Operations;
 using ALCops.Mcp.Tools;
 using Xunit;
 

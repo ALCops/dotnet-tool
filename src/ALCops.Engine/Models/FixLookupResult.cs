@@ -1,6 +1,6 @@
 using Microsoft.Dynamics.Nav.CodeAnalysis.Diagnostics;
 
-namespace ALCops.Mcp.Models;
+namespace ALCops.Engine.Models;
 
 /// <summary>
 /// Why a fix lookup found nothing. Serialized by name as the <c>reason</c> of a <c>NotFound</c> error,

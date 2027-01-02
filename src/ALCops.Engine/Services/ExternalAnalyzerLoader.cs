@@ -4,7 +4,7 @@ using System.Reflection;
 using Microsoft.Dynamics.Nav.CodeAnalysis.CodeFixes;
 using Microsoft.Dynamics.Nav.CodeAnalysis.Diagnostics;
 
-namespace ALCops.Mcp.Services;
+namespace ALCops.Engine.Services;
 
 public sealed class ExternalAnalyzerLoader
 {

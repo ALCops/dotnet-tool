@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace ALCops.Mcp.Services;
+namespace ALCops.Engine.Services;
 
 public enum AnalyzerSpecKind
 {

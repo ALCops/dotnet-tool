@@ -1,7 +1,7 @@
-using ALCops.Mcp.Models;
+using ALCops.Engine.Models;
 using Microsoft.Dynamics.Nav.CodeAnalysis.CodeFixes;
 
-namespace ALCops.Mcp.Services.Operations;
+namespace ALCops.Engine.Services.Operations;
 
 /// <summary>Applies one code fix to every occurrence of a rule and writes the files it changes.</summary>
 internal static class ApplyFixAllOperation

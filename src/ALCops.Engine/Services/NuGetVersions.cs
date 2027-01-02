@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace ALCops.Mcp.Services;
+namespace ALCops.Engine.Services;
 
 /// <summary>
 /// Parses NuGet's flat-container <c>index.json</c> version list.

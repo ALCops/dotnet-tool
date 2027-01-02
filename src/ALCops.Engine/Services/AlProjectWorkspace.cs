@@ -7,7 +7,7 @@ using Microsoft.Dynamics.Nav.CodeAnalysis.Text;
 using Microsoft.Dynamics.Nav.CodeAnalysis.Workspaces;
 using Microsoft.Dynamics.Nav.CodeAnalysis.Workspaces.Host;
 
-namespace ALCops.Mcp.Services;
+namespace ALCops.Engine.Services;
 
 /// <summary>
 /// The one workspace that holds every loaded AL project. <see cref="ProjectSessionManager"/> owns it.

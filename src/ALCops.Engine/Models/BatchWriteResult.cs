@@ -1,4 +1,4 @@
-namespace ALCops.Mcp.Models;
+namespace ALCops.Engine.Models;
 
 /// <summary>One file of an <c>apply_fix_all</c> batch: the text the fix was computed from and the fixed text.</summary>
 public record PendingWrite(string FilePath, string ExpectedOriginal, string NewContent);

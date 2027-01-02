@@ -1,16 +1,15 @@
+using ALCops.Engine;
 using Xunit;
 
 namespace ALCops.Mcp.Tests.Architecture;
 
 /// <summary>
-/// The engine-to-be (<c>ALCops.Mcp.Services</c> and <c>ALCops.Mcp.Models</c>) references neither the MCP SDK nor
-/// System.CommandLine; only the host (<c>ALCops.Mcp</c> itself, with <see cref="McpHost"/> and <c>Program</c>,
-/// <c>ALCops.Mcp.Tools</c> and <c>ALCops.Mcp.Proxy</c>) may (D2). Once the engine is a project of its own, this test
-/// tightens to that project's references: the MCP SDK and System.CommandLine are not among them at all.
+/// The engine (<c>ALCops.Engine.Services</c> and <c>ALCops.Engine.Models</c>) references neither the MCP SDK nor
+/// System.CommandLine; only the host (<c>ALCops.Mcp</c>) may (D2).
 /// </summary>
 public sealed class EngineBoundaryTests
 {
-    private static readonly string[] EngineNamespaces = ["ALCops.Mcp.Services", "ALCops.Mcp.Models"];
+    private static readonly string[] EngineNamespaces = ["ALCops.Engine.Services", "ALCops.Engine.Models"];
 
     /// <summary>The MCP SDK's assemblies start with the first name. Nothing uses System.CommandLine until WP10.</summary>
     private static readonly string[] HostOnlyAssemblies = ["ModelContextProtocol", "System.CommandLine"];
@@ -21,7 +20,7 @@ public sealed class EngineBoundaryTests
     [Fact]
     public void EngineTypes_DoNotReferenceTheMcpSdkOrSystemCommandLine()
     {
-        var violations = Scan(typeof(McpHost).Assembly.Location, EngineNamespaces);
+        var violations = Scan(typeof(JsonDefaults).Assembly.Location, EngineNamespaces);
 
         var added = violations.Where(v => !KnownViolations.ContainsKey(v.Key)).ToList();
         Assert.True(added.Count == 0,
@@ -36,11 +35,10 @@ public sealed class EngineBoundaryTests
     [Fact]
     public void Scan_ReadsTheServerAssemblyAndTheEngineNamespacesExist()
     {
-        var assembly = typeof(McpHost).Assembly;
+        Assert.All(EngineNamespaces, engine =>
+            Assert.Contains(typeof(JsonDefaults).Assembly.GetTypes(), type => type.Namespace == engine));
 
-        Assert.All(EngineNamespaces, engine => Assert.Contains(assembly.GetTypes(), type => type.Namespace == engine));
-
-        Assert.Contains(typeof(McpHost).FullName, Scan(assembly.Location, ["ALCops.Mcp"]).Keys);
+        Assert.Contains(typeof(McpHost).FullName, Scan(typeof(McpHost).Assembly.Location, ["ALCops.Mcp"]).Keys);
     }
 
     /// <summary>Every type in <see cref="Probes"/> but the clean one references the MCP SDK, each in its own way.</summary>

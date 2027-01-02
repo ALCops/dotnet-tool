@@ -3,7 +3,7 @@ using System.Text.Json;
 using Microsoft.Dynamics.Nav.CodeAnalysis.CommandLine;
 using Microsoft.Dynamics.Nav.CodeAnalysis.Diagnostics;
 
-namespace ALCops.Mcp.Services;
+namespace ALCops.Engine.Services;
 
 internal readonly record struct FileStamp(long Length, DateTime LastWriteTimeUtc)
 {

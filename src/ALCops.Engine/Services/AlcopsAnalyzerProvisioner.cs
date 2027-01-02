@@ -2,7 +2,7 @@ using System.IO.Compression;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 
-namespace ALCops.Mcp.Services;
+namespace ALCops.Engine.Services;
 
 internal enum AlcopsAnalyzersMode { Latest, Prerelease, Pinned, Off }
 

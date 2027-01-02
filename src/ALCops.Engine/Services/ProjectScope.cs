@@ -1,4 +1,4 @@
-namespace ALCops.Mcp.Services;
+namespace ALCops.Engine.Services;
 
 /// <summary>
 /// Project argument validation shared by the native tools. A failure is an <c>Invalid</c> error with

@@ -1,11 +1,11 @@
 using System.Collections.Immutable;
-using ALCops.Mcp.Models;
+using ALCops.Engine.Models;
 using Microsoft.Dynamics.Nav.CodeAnalysis.CodeActions;
 using Microsoft.Dynamics.Nav.CodeAnalysis.CodeFixes;
 using Microsoft.Dynamics.Nav.CodeAnalysis.Diagnostics;
 using Microsoft.Dynamics.Nav.CodeAnalysis.Workspaces;
 
-namespace ALCops.Mcp.Services;
+namespace ALCops.Engine.Services;
 
 public sealed class CodeFixRunner
 {

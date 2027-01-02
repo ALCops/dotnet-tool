@@ -1,4 +1,4 @@
-namespace ALCops.Mcp.Models;
+namespace ALCops.Engine.Models;
 
 /// <summary>
 /// One code fix offered for a diagnostic: the element type of both the <c>fixes</c> of <c>get_fixes</c> and

@@ -1,7 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
 
-namespace ALCops.Mcp.Services;
+namespace ALCops.Engine.Services;
 
 public sealed class RulesetLoader
 {

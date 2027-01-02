@@ -1,6 +1,6 @@
 using System.ComponentModel;
-using ALCops.Mcp.Services;
-using ALCops.Mcp.Services.Operations;
+using ALCops.Engine.Services;
+using ALCops.Engine.Services.Operations;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 

@@ -1,4 +1,4 @@
-namespace ALCops.Mcp.Models;
+namespace ALCops.Engine.Models;
 
 /// <summary>One file a code fix changes: its full text before and after the fix.</summary>
 public record DocumentChange(string FilePath, string OriginalContent, string ModifiedContent);

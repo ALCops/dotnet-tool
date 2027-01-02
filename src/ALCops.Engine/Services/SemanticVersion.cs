@@ -1,6 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 
-namespace ALCops.Mcp.Services;
+namespace ALCops.Engine.Services;
 
 internal sealed class SemanticVersion : IComparable<SemanticVersion>
 {

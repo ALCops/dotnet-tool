@@ -1,4 +1,4 @@
-namespace ALCops.Mcp.Models;
+namespace ALCops.Engine.Models;
 
 /// <summary>
 /// Coarse-grained outcome of an apply_fix_all request. <see cref="FixAllResult.Changes"/> and

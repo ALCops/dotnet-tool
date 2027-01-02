@@ -1,10 +1,10 @@
 using System.Collections.Immutable;
-using ALCops.Mcp.Models;
+using ALCops.Engine.Models;
 using Microsoft.Dynamics.Nav.CodeAnalysis;
 using Microsoft.Dynamics.Nav.CodeAnalysis.Diagnostics;
 using Microsoft.Dynamics.Nav.CodeAnalysis.Packaging;
 
-namespace ALCops.Mcp.Services;
+namespace ALCops.Engine.Services;
 
 /// <summary>
 /// The dependencies whose package the compiler could not load. It compiles without their symbols then, so a rule

@@ -1,8 +1,8 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using ALCops.Mcp.Models;
+using ALCops.Engine.Models;
 
-namespace ALCops.Mcp.Services;
+namespace ALCops.Engine.Services;
 
 public sealed record RawCompileDiagnostic(string Severity, string Code, string? Location, string Description);
 

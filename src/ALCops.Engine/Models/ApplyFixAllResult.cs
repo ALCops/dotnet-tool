@@ -1,6 +1,6 @@
 using System.Text.Json.Serialization;
 
-namespace ALCops.Mcp.Models;
+namespace ALCops.Engine.Models;
 
 /// <summary>
 /// Success result of <c>apply_fix_all</c>: <see cref="ApplyFixAllNothingFound"/> or <see cref="ApplyFixAllCompleted"/>.

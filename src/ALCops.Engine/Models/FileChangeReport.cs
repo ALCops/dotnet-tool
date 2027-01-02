@@ -1,4 +1,4 @@
-namespace ALCops.Mcp.Models;
+namespace ALCops.Engine.Models;
 
 /// <summary>
 /// One file in the <c>changes</c> of an apply_fix or apply_fix_all result: a hunks-only unified diff

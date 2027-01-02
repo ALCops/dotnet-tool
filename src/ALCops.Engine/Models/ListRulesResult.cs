@@ -1,6 +1,6 @@
 using System.Text.Json.Serialization;
 
-namespace ALCops.Mcp.Models;
+namespace ALCops.Engine.Models;
 
 /// <summary>
 /// Success result of <c>list_rules</c>: a <see cref="CompactRuleList"/>, or a <see cref="VerboseRuleList"/> when the

@@ -1,6 +1,6 @@
-using ALCops.Mcp.Models;
+using ALCops.Engine.Models;
 
-namespace ALCops.Mcp.Services.Operations;
+namespace ALCops.Engine.Services.Operations;
 
 /// <summary>Applies one code fix to the diagnostic at a position and writes the files it changes.</summary>
 internal static class ApplyFixOperation

@@ -1,9 +1,9 @@
 using System.Text.Json;
-using ALCops.Mcp.Services;
+using ALCops.Engine.Services;
 using ALCops.Mcp.Tests.Spikes;
 using Microsoft.Dynamics.Nav.CodeAnalysis.Diagnostics;
 using Xunit;
-using ProjectLoader = ALCops.Mcp.Services.ProjectLoader;
+using ProjectLoader = ALCops.Engine.Services.ProjectLoader;
 
 namespace ALCops.Mcp.Tests.Parity;
 

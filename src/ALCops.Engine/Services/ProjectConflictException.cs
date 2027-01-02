@@ -1,4 +1,4 @@
-namespace ALCops.Mcp.Services;
+namespace ALCops.Engine.Services;
 
 /// <summary>Why a project cannot be loaded next to the projects that are loaded already.</summary>
 internal enum ProjectConflictKind

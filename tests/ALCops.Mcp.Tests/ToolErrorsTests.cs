@@ -1,5 +1,5 @@
 using System.Text.Json;
-using ALCops.Mcp.Models;
+using ALCops.Engine.Models;
 using ALCops.Mcp.Tools;
 using ModelContextProtocol.Protocol;
 using Xunit;

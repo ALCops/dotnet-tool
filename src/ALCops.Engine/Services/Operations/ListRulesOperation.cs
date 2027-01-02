@@ -1,6 +1,6 @@
-using ALCops.Mcp.Models;
+using ALCops.Engine.Models;
 
-namespace ALCops.Mcp.Services.Operations;
+namespace ALCops.Engine.Services.Operations;
 
 /// <summary>Lists the rules of the analyzers that a project configures.</summary>
 internal static class ListRulesOperation

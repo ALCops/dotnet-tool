@@ -1,7 +1,7 @@
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
-namespace ALCops.Mcp.Services;
+namespace ALCops.Engine.Services;
 
 #pragma warning disable CA1001 // StopAsync disposes _cts, after the background task has ended.
 /// <summary>

@@ -1,6 +1,6 @@
-using ALCops.Mcp.Models;
+using ALCops.Engine.Models;
 
-namespace ALCops.Mcp.Services.Operations;
+namespace ALCops.Engine.Services.Operations;
 
 /// <summary>Lists the code fixes for the diagnostic at a position.</summary>
 internal static class GetFixesOperation
