@@ -284,6 +284,50 @@ public sealed class ProjectReloadTests : IDisposable
         Assert.Equal("Renamed", session.GetProject().Name);
     }
 
+    /// <summary>
+    /// The locked file was never read, because the deleted one below it was used, so there is no text to go on with. The
+    /// compiler stops at it and goes on without variables. A reload fails instead, as for a half-saved one.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task APropsFileLockedWhenTheOneBelowIsDeleted_FailsTheCallAndIsNotReplacedByTheOneAbove(bool hasOneAbove)
+    {
+        var (project, nearest) = await CopyWithTwoPropsFilesAsync();
+        var parent = Path.Combine(Path.GetDirectoryName(project)!, PropsFile);
+        if (hasOneAbove)
+            await WritePropsAsync(Path.Combine(_root, PropsFile), "0.1.0.0");
+        var session = await LoadAsync(project);
+        var solution = session.Workspace.CurrentSolution;
+        File.Delete(nearest);
+
+        using (Lock(parent))
+        {
+            for (var call = 0; call < 2; call++)
+            {
+                var failure = await Assert.ThrowsAsync<JsonException>(() => LoadAsync(project));
+                Assert.Equal($"{parent} cannot be used: it cannot be read", failure.Message);
+            }
+        }
+
+        Assert.Same(solution, session.Workspace.CurrentSolution);
+        Assert.Equal("2.0.0.0", VersionOf(session));
+    }
+
+    [Fact]
+    public async Task APropsFileLockedWhenTheOneBelowIsDeleted_IsUsedByTheNextCallAfterTheLock()
+    {
+        var (project, nearest) = await CopyWithTwoPropsFilesAsync();
+        await WritePropsAsync(Path.Combine(_root, PropsFile), "0.1.0.0");
+        var session = await LoadAsync(project);
+        File.Delete(nearest);
+        using (Lock(Path.Combine(Path.GetDirectoryName(project)!, PropsFile)))
+            await Assert.ThrowsAsync<JsonException>(() => LoadAsync(project));
+
+        await LoadAsync(project);
+        Assert.Equal("1.0.0.0", VersionOf(session));
+    }
+
     // --- The references between loaded projects --------------------------------------------------
 
     /// <summary>
@@ -670,6 +714,60 @@ public sealed class ProjectReloadTests : IDisposable
         SetSetting(project, "al.assemblyProbingPaths", folder);
 
         Assert.Empty(await DiagnosticsAsync(await LoadAsync(project)));
+    }
+
+    // --- Folders that differ only in case (#155) -------------------------------------------------
+
+    private const string FoldersInTwoCasings =
+        """
+        {
+          "al.packageCachePath": ["./packages", "./PACKAGES", "packages"],
+          "al.assemblyProbingPaths": ["./probing", "./PROBING", "probing"]
+        }
+        """;
+
+    [CaseSensitivityFact(caseSensitive: false)]
+    public async Task FoldersThatDifferOnlyInCase_AreOneWhereTheFileSystemIgnoresCase()
+    {
+        var project = CreateProjectWithFoldersInTwoCasings();
+
+        var loaded = (await LoadAsync(project)).GetProject();
+
+        Assert.Equal([Path.Combine(project, "packages")], loaded.PackageCachePaths);
+        Assert.Equal([Path.Combine(project, "probing")], loaded.AssemblyProbingPaths);
+    }
+
+    [CaseSensitivityFact(caseSensitive: true)]
+    public async Task FoldersThatDifferOnlyInCase_AreBothSearchedWhereTheFileSystemIsCaseSensitive()
+    {
+        var project = CreateProjectWithFoldersInTwoCasings();
+
+        var loaded = (await LoadAsync(project)).GetProject();
+
+        Assert.Equal([Path.Combine(project, "packages"), Path.Combine(project, "PACKAGES")], loaded.PackageCachePaths);
+        Assert.Equal([Path.Combine(project, "probing"), Path.Combine(project, "PROBING")], loaded.AssemblyProbingPaths);
+    }
+
+    [CaseSensitivityFact(caseSensitive: true)]
+    public async Task APackageAddedToACacheThatDiffersOnlyInCase_IsAChangeWhereTheFileSystemIsCaseSensitive()
+    {
+        var project = CreateProjectWithFoldersInTwoCasings();
+        var session = await LoadAsync(project);
+        var before = session.Inputs;
+
+        await File.WriteAllTextAsync(Path.Combine(project, "PACKAGES", "some.app"), "", _cts.Token);
+        await LoadAsync(project);
+
+        Assert.Equal(["package cache"], session.Inputs.ChangesSince(before));
+    }
+
+    private string CreateProjectWithFoldersInTwoCasings()
+    {
+        var project = CopyFixture("MinimalProject");
+        Directory.CreateDirectory(Path.Combine(project, "packages"));
+        Directory.CreateDirectory(Path.Combine(project, "PACKAGES"));
+        AlProjectWorkspaceTests.WriteSettings(project, FoldersInTwoCasings);
+        return project;
     }
 
     // --- Nothing changed -------------------------------------------------------------------------

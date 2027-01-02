@@ -27,8 +27,8 @@ internal sealed class ProjectInputs
 
     /// <summary>
     /// Stamp and text are null when the file does not exist. Also when it could not be read, so that the next call
-    /// tries again; <paramref name="IsUnreadable"/> tells a file that could not be read in the first load from one that
-    /// does not exist. The path is absolute.
+    /// tries again; <paramref name="IsUnreadable"/> tells a file that could not be read, and was no input before, from
+    /// one that does not exist. The path is absolute.
     /// </summary>
     private sealed record InputFile(string Path, FileStamp? Stamp, string? Text, bool IsUnreadable = false);
 
@@ -75,7 +75,7 @@ internal sealed class ProjectInputs
     /// <summary>
     /// The Directory.App.Props.json that the compiler fills app.json in from, or null: the first one from the project
     /// folder upward. The compiler gets this text and does not look for the file again. Also null when that first one
-    /// could not be read in the first load: the compiler does not go on to the one above it either.
+    /// could not be read and was no input before: the compiler does not go on to the one above it either.
     /// </summary>
     public (string Path, string Text)? Props => _props?.File is { Text: { } text } file ? (file.Path, text) : null;
 
@@ -85,8 +85,8 @@ internal sealed class ProjectInputs
     /// <summary>
     /// The inputs of the project as they are now. Returns <paramref name="previous"/> itself when every file still has
     /// the stamp it had then; only a file with another stamp is read, and parsed. A file that cannot be read is as it was
-    /// in <paramref name="previous"/>. Call it before the project is read, so that a write in between is seen as a change
-    /// by the next call.
+    /// in <paramref name="previous"/>, if it was an input then. Call it before the project is read, so that a write in
+    /// between is seen as a change by the next call.
     /// </summary>
     public static async Task<ProjectInputs> ReadAsync(string projectPath, ProjectInputs? previous, CancellationToken ct)
     {
@@ -125,7 +125,7 @@ internal sealed class ProjectInputs
             var file = stamp is null ? new InputFile(path, null, null)
                 : known is not null && known.Stamp == stamp ? known
                 : await ProjectSession.TryReadAsync(path, ct) is { } text ? new InputFile(path, stamp, text)
-                : known ?? new InputFile(path, null, null, IsUnreadable: previous is null);
+                : known ?? new InputFile(path, null, null, IsUnreadable: true);
             files.Add(file);
             return file;
         }
@@ -207,7 +207,7 @@ internal sealed class ProjectInputs
     private static List<string> ToAbsolutePaths(string projectPath, IEnumerable<string> paths) =>
         paths
             .Select(p => Path.GetFullPath(p, projectPath))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Distinct(ProjectScope.PathComparer)
             .ToList();
 
     /// <summary>The files that the compiler looks at: every <c>.app</c> in the package caches, subfolders included.</summary>
