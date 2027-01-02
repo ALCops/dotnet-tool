@@ -395,6 +395,70 @@ public sealed class ProjectReloadTests : IDisposable
         Assert.Equal("2.0.0.0", VersionOf(session));
     }
 
+    /// <summary>
+    /// The file above was locked in the first load, so it was never used and is none to go on with. The lookup stops at the
+    /// new locked one, as the compiler's does. No call fails: the project had no variables before either.
+    /// </summary>
+    [Fact]
+    public async Task APropsFileThatAppearsLockedBelowOneLockedInTheFirstLoad_IsNotReplacedByTheOneAbove()
+    {
+        var (project, parent, nearest) = await CopyWithAPropsFileInTheParentAsync();
+        ProjectSession session;
+        using (Lock(parent))
+            session = await LoadAsync(project);
+        var solution = session.Workspace.CurrentSolution;
+        await WritePropsAsync(nearest, "2.0.0.0");
+
+        using (Lock(nearest))
+        {
+            for (var call = 0; call < 2; call++)
+                Assert.Same(solution, (await LoadAsync(project)).Workspace.CurrentSolution);
+            Assert.Null(session.GetProject().ProjectDefinition!.Version);
+
+            TestAnalyzers.SetAppJson(project, "name", "\"Renamed\"");
+            await LoadAsync(project);
+            Assert.Equal("Renamed", session.GetProject().Name);
+            Assert.Null(session.GetProject().ProjectDefinition!.Version);
+        }
+    }
+
+    [Fact]
+    public async Task APropsFileThatAppearsLockedBelowOneLockedInTheFirstLoad_IsUsedByTheNextCallAfterTheLock()
+    {
+        var (project, parent, nearest) = await CopyWithAPropsFileInTheParentAsync();
+        ProjectSession session;
+        using (Lock(parent))
+            session = await LoadAsync(project);
+        await WritePropsAsync(nearest, "2.0.0.0");
+        using (Lock(nearest))
+        {
+            await LoadAsync(project);
+            Assert.Null(session.GetProject().ProjectDefinition!.Version);
+        }
+
+        await LoadAsync(project);
+        Assert.Equal("2.0.0.0", VersionOf(session));
+    }
+
+    /// <summary>No props file was usable since the first load, so the reload takes nothing away.</summary>
+    [Fact]
+    public async Task APropsFileLockedInTheFirstLoadAndMovedDownLockedAndThenHalfSaved_FailsNothing()
+    {
+        var (project, parent, nearest) = await CopyWithAPropsFileInTheParentAsync();
+        ProjectSession session;
+        using (Lock(parent))
+            session = await LoadAsync(project);
+        File.Move(parent, nearest);
+        using (Lock(nearest))
+            await LoadAsync(project);
+
+        await File.WriteAllTextAsync(nearest, "{ \"variables\": ", _cts.Token);
+        TestAnalyzers.SetAppJson(project, "name", "\"Renamed\"");
+
+        await LoadAsync(project);
+        Assert.Equal("Renamed", session.GetProject().Name);
+    }
+
     // --- The references between loaded projects --------------------------------------------------
 
     /// <summary>
