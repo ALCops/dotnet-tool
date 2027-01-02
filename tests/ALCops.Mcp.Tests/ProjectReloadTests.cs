@@ -373,7 +373,7 @@ public sealed class ProjectReloadTests : IDisposable
     }
 
     /// <summary>
-    /// No file was used before, so the locked one takes nothing away and no call fails. The new one above it is not used.
+    /// No file was used before, and nothing else changed, so no call fails. The new one above it is not used.
     /// </summary>
     [Fact]
     public async Task APropsFileThatAppearsLockedTogetherWithOneAbove_LeavesTheProjectUntilTheLockIsGone()

@@ -85,8 +85,8 @@ internal sealed class ProjectInputs
     /// <summary>
     /// The inputs of the project as they are now. Returns <paramref name="previous"/> itself when every file still has
     /// the stamp it had then; only a file with another stamp is read, and parsed. A file that cannot be read is as it was
-    /// in <paramref name="previous"/>, if it was an input then; a props file that was missing then only as long as the one
-    /// that was used is still there. Call it before the project is read, so that a write in between is seen as a change by the next call.
+    /// in <paramref name="previous"/>, if it was an input then; a props file that was missing then only while the lookup
+    /// still ends at the file that was used. Call it before the project is read, so that a write in between is seen as a change by the next call.
     /// </summary>
     public static async Task<ProjectInputs> ReadAsync(string projectPath, ProjectInputs? previous, CancellationToken ct)
     {
@@ -111,8 +111,8 @@ internal sealed class ProjectInputs
                 appearedLocked ??= files.Count - 1;
         }
 
-        // One that appeared locked counts as missing only as long as the file that was used is still there, so that the
-        // project stays as it was. Without that file the lookup stops at the locked one, as the compiler's does.
+        // One that appeared locked counts as missing only while the lookup still ends at the file that was used before, so
+        // that it changes nothing. Otherwise the lookup stops at the locked one, as the compiler's does.
         if (appearedLocked is { } index && !ProjectScope.PathComparer.Equals(propsFile?.Path, previous?._props?.File.Path))
         {
             propsFile = files[index] with { IsUnreadable = true };
