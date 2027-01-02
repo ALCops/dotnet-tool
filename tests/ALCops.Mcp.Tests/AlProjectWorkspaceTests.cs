@@ -1251,6 +1251,27 @@ public sealed class AlProjectWorkspaceTests : IDisposable
     }
 
     /// <summary>
+    /// A reload keeps the place of the dependency in the order, also when it comes before the first compilation. In the
+    /// solution of the compiler the reloaded project becomes the last one. almcp never reads app.json again (F15), so its
+    /// order does not change either.
+    /// </summary>
+    [AlCompilerFact]
+    public async Task AReloadedDependency_KeepsItsPlaceBeforeAConsumerWithoutPackages()
+    {
+        var (dependencyPath, consumerPath) = await CreateConsumerWithoutPackagesOfACompleteProjectAsync();
+        var dependency = await LoadAsync(dependencyPath);
+        var consumer = await LoadAsync(consumerPath);
+
+        TestAnalyzers.SetAppJson(dependencyPath, "description", "\"Edited before the first compilation\"");
+        await LoadAsync(consumerPath);
+        await consumer.GetCompilationAsync(_cts.Token);
+
+        Assert.Equal([consumer.ProjectId, dependency.ProjectId], consumer.Workspace.CurrentSolution.ProjectIds);
+        Assert.Empty(await DiagnosticsAsync(dependency));
+        Assert.Empty(await DiagnosticsAsync(consumer));
+    }
+
+    /// <summary>
     /// The other order is the sharing of <see cref="Today_AProjectWithoutPackagesHidesThePropagatedDependenciesOfALaterOne"/>,
     /// between two projects of which one depends on the other. almcp 30.0.47 reports the same, with AL1045 for the
     /// missing folder of the consumer.
@@ -1373,6 +1394,74 @@ public sealed class AlProjectWorkspaceTests : IDisposable
         AssertReferences(consumer, projects: [dependency], symbols: ["Dependency"]);
         Assert.Empty(await DiagnosticsAsync(consumer));
         Assert.Empty(await DiagnosticsAsync(dependency));
+    }
+
+    /// <summary>
+    /// The same after the first compilation: new packages in the cache of the dependency make the shared loader forget the
+    /// old ones, and the dependency is the first to load them again.
+    /// </summary>
+    [AlCompilerFact]
+    public async Task ADependencyReloadedForItsPackages_KeepsItsPlaceBeforeAConsumerWithAnOlderPackage()
+    {
+        var (dependencyPath, consumerPath) = await CreateConsumerWithAnOlderPackageAsync();
+        var dependency = await LoadAsync(dependencyPath);
+        var consumer = await LoadAsync(consumerPath);
+        Assert.Empty(await DiagnosticsAsync(consumer));
+
+        ChangeTheStampOfThePackage(dependencyPath);
+        await LoadAsync(consumerPath);
+        await consumer.GetCompilationAsync(_cts.Token);
+
+        Assert.Empty(await DiagnosticsAsync(dependency));
+        Assert.Empty(await DiagnosticsAsync(consumer));
+    }
+
+    /// <summary>
+    /// The order of the adds decides between projects that load together. A reload only loads the reloaded project and its
+    /// consumers again, with what the shared loader holds by then. Here new packages in the cache of the consumer made it
+    /// forget the version of the dependency, which did not load again, so it holds that of the consumer.
+    /// </summary>
+    [AlCompilerFact]
+    public async Task Today_ADependencyReloadedAfterThePackagesOfItsConsumer_GetsTheVersionOfTheConsumer()
+    {
+        var (dependencyPath, consumerPath) = await CreateConsumerWithAnOlderPackageAsync();
+        var dependency = await LoadAsync(dependencyPath);
+        var consumer = await LoadAsync(consumerPath);
+        Assert.Empty(await DiagnosticsAsync(consumer));
+        ChangeTheStampOfThePackage(consumerPath);
+        Assert.Empty(await DiagnosticsAsync(await LoadAsync(consumerPath)));
+        Assert.Empty(await DiagnosticsAsync(dependency));
+
+        TestAnalyzers.SetAppJson(dependencyPath, "description", "\"Edited after the packages of the consumer\"");
+
+        AssertGap(
+            today: [ProcedureOfTheNewerVersion],
+            await DiagnosticsAsync(await LoadAsync(dependencyPath)),
+            parity: "no diagnostic, because the project's own package cache has the version with the procedure. almcp 30.x reports " +
+                "nothing in this load order either, and never reads app.json or a package again (F15).");
+    }
+
+    /// <summary>
+    /// The reverse of <see cref="Today_ADependencyWithoutPackagesThatIsAddedBeforeItsConsumer_MissesThePackageOfTheConsumer"/>:
+    /// a dependency that loads again after the consumer finds the package of the consumer in the shared loader.
+    /// </summary>
+    [AlCompilerFact]
+    public async Task Today_ADependencyWithoutPackagesThatIsReloaded_GetsThePackageOfTheConsumer()
+    {
+        var (dependencyPath, consumerPath) = await CreateDependencyWithoutPackagesAsync(propagateDependencies: false);
+        var dependency = await LoadAsync(dependencyPath);
+        var consumer = await LoadAsync(consumerPath);
+        Assert.Equal([TableOfThePackage], await DiagnosticsAsync(consumer));
+        Assert.Equal(s_dependencyWithoutPackages, await DiagnosticsAsync(dependency));
+
+        TestAnalyzers.SetAppJson(dependencyPath, "description", "\"Edited after the first compilation\"");
+
+        Assert.Empty(await DiagnosticsAsync(await LoadAsync(consumerPath)));
+        AssertGap(
+            today: [],
+            await DiagnosticsAsync(dependency),
+            parity: $"[{string.Join("; ", s_dependencyWithoutPackages.AsEnumerable())}], because the project has no packages. almcp 30.x " +
+                $"keeps these errors, and the [{TableOfThePackage}] of the consumer, because it never reads app.json again (F15).");
     }
 
     // --- Plumbing --------------------------------------------------------------------------------
@@ -1708,6 +1797,10 @@ public sealed class AlProjectWorkspaceTests : IDisposable
         Assert.Contains(oldText, text, StringComparison.Ordinal);
         await File.WriteAllTextAsync(path, text.Replace(oldText, newText, StringComparison.Ordinal), _cts.Token);
     }
+
+    /// <summary>Enough for a reload that makes the shared loader forget the package: packages are compared by stamp.</summary>
+    private static void ChangeTheStampOfThePackage(string project) =>
+        File.SetLastWriteTimeUtc(Path.Combine(project, ".alpackages", "dependency.app"), DateTime.UtcNow.AddMinutes(1));
 
     /// <summary>Compiles <paramref name="dependency"/> into the package cache of <paramref name="consumer"/>.</summary>
     private async Task BuildPackageAsync(string dependency, string consumer, string packageName = "dependency.app")

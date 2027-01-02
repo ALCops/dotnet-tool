@@ -33,6 +33,13 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
     private readonly Dictionary<ProjectId, IReadOnlyList<SymbolReferenceSpecification>> _declaredReferences = [];
 
     /// <summary>
+    /// The projects in the order in which they were added: <see cref="WithLoadedDependencies"/>. The solution does not
+    /// keep that order, because a reloaded project becomes its last one. Read and written inside
+    /// <see cref="_solutionLock"/>; whatever removes a project for good has to remove it here too.
+    /// </summary>
+    private readonly List<ProjectId> _addOrder = [];
+
+    /// <summary>
     /// Per project what the compiler reported when it loaded the references, and which of that is about a dependency.
     /// Written inside <see cref="_symbolGate"/>.
     /// </summary>
@@ -110,6 +117,7 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
         {
             ThrowIfConflicting(projectInfo, "load");
             OnProjectAdded(projectInfo);
+            _addOrder.Add(projectInfo.Id);
         }
     }
 
@@ -389,7 +397,8 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
     /// at one project's package cache at a time. Two projects that load at the same moment can therefore
     /// look in each other's cache, and a package missed that way stays missing. So the load happens here,
     /// one project at a time; later compilations of the project reuse what it found. The packages of the loaded
-    /// projects it depends on load with it, project by project in the order in which they were added to the workspace.
+    /// projects it depends on load with it, project by project in the order in which they were added to the workspace. A
+    /// reload keeps a project's place in that order.
     /// <paramref name="project"/> can be from before a reload: the loader takes the package caches from the current
     /// solution and not from the snapshot, so that the old ones are not read again.
     /// </para>
@@ -460,12 +469,12 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
 
     /// <summary>
     /// <paramref name="project"/> and the loaded projects that it depends on, in the order in which they were added to
-    /// the workspace.
+    /// the workspace, whether or not they were reloaded since.
     /// </summary>
-    private static IEnumerable<Project> WithLoadedDependencies(Project project)
+    private IReadOnlyList<Project> WithLoadedDependencies(Project project)
     {
-        var ids = LoadedDependencies(project).Select(dependency => dependency.Id).Append(project.Id).ToHashSet();
-        return project.Solution.Projects.Where(p => ids.Contains(p.Id));
+        lock (_solutionLock)
+            return [.. LoadedDependencies(project).Append(project).OrderBy(p => _addOrder.IndexOf(p.Id))];
     }
 
     /// <summary>
