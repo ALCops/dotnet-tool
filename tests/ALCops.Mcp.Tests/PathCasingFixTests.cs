@@ -1,6 +1,7 @@
 using System.Text.Json;
 using ALCops.Mcp.Models;
 using ALCops.Mcp.Services;
+using ALCops.Mcp.Services.Operations;
 using ALCops.Mcp.Tools;
 using Microsoft.Dynamics.Nav.CodeAnalysis.CodeFixes;
 using Xunit;
@@ -191,14 +192,13 @@ public sealed class PathCasingFixTests : IDisposable
     private static string Read(string path) => File.ReadAllText(path);
 
     private async Task<JsonElement> ApplyFixAsync(string path) =>
-        ToolResultAssert.Ok(await ApplyFixTool.RunAsync(
-            _sessionManager, _runner, async (project, specs, ct) => await _resolver.ResolveAsync(project, specs, ct),
-            new GuardedFileWriter(), _projectPath, path, Rule, 11, 17, null, null, dryRun: false, CancellationToken.None));
+        ToolResultAssert.Ok(await ApplyFixTool.ApplyFix(
+            _sessionManager, _runner, _resolver, new GuardedFileWriter(), _projectPath, path, Rule, 11, 17));
 
     private async Task<JsonElement> ApplyFixAllAsync(CodeFixProvider provider, string? document = null) =>
-        ToolResultAssert.Ok(await ApplyFixAllTool.RunAsync(
+        ToolResultAssert.Ok(ToolResults.From(await ApplyFixAllOperation.RunAsync(
             _sessionManager, _runner, DecoratedProvider.Resolving(_resolver, provider), new GuardedFileWriter(),
-            _projectPath, Rule, document is null ? "project" : "document", document, null, null, dryRun: false, CancellationToken.None));
+            _projectPath, Rule, document is null ? "project" : "document", document, null, null, dryRun: false, CancellationToken.None)));
 
     /// <summary>The answer says that the tool changed <paramref name="path"/> and no other file.</summary>
     private static void AssertChanged(JsonElement root, string path)

@@ -1,6 +1,6 @@
 using System.ComponentModel;
-using ALCops.Mcp.Models;
 using ALCops.Mcp.Services;
+using ALCops.Mcp.Services.Operations;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
@@ -27,43 +27,8 @@ public sealed class GetFixesTool
         [Description("Line number of the diagnostic (1-based).")] int line,
         [Description("Column number of the diagnostic (1-based).")] int column,
         [Description("Optional: JSON array of analyzer specs (e.g., '[\"${CodeCop}\",\"${UICop}\"]'). If omitted, auto-discovers from .vscode/settings.json.")] string? analyzers = null,
-        CancellationToken cancellationToken = default)
-    {
-        try
-        {
-            if (!ProjectScope.RequireProjectFolder(projectPath, out var invalidMessage))
-                return ToolErrors.Invalid(invalidMessage!);
-
-            if (!ProjectScope.TryNormalizePath(filePath, trimTrailingSeparator: false, out var fullFilePath, out var invalidFilePath, "filePath"))
-                return ToolErrors.Invalid(invalidFilePath!);
-            filePath = fullFilePath;
-
-            var session = await sessionManager.GetOrLoadProjectAsync(projectPath, cancellationToken);
-
-            var analyzerSpecs = AnalyzerSpec.ParseJsonArray(analyzers);
-            var analyzerSet = await analyzerResolver.ResolveAsync(projectPath, analyzerSpecs, cancellationToken);
-
-            var lookup = await codeFixRunner.GetFixesAsync(
-                session, filePath, diagnosticId, line, column, analyzerSet, cancellationToken);
-
-            if (lookup.NotFoundReason is { } reason)
-            {
-                return ToolErrors.NotFound(reason,
-                    ToolErrors.NotFoundMessage(reason, diagnosticId, filePath, line, column),
-                    filePath, diagnosticId,
-                    detail: await DependencyLoadFailures.DescribeAsync(session, reason, cancellationToken));
-            }
-
-            return ToolResults.Ok(new GetFixesResult(
-                diagnosticId, filePath, line, column, lookup.Fixes));
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            return ToolErrors.Faulted(ex);
-        }
-    }
+        CancellationToken cancellationToken = default) =>
+        ToolResults.From(await GetFixesOperation.RunAsync(
+            sessionManager, codeFixRunner, analyzerResolver,
+            projectPath, filePath, diagnosticId, line, column, analyzers, cancellationToken));
 }

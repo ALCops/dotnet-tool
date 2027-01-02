@@ -13,7 +13,7 @@ internal enum ProjectConflictKind
 /// <summary>
 /// A project is refused because of the loaded projects. It is thrown before the project enters the
 /// workspace, so the loaded projects are as they were. An exception, because every other reason why a load
-/// fails is one too; the type and <see cref="Kind"/> let a host answer it in its own way.
+/// fails is one too; the type and <see cref="Kind"/> let an operation answer it in its own way.
 /// </summary>
 internal sealed class ProjectConflictException(
     ProjectConflictKind kind, string projectPath, IReadOnlyList<string> loadedProjectPaths, string message)
