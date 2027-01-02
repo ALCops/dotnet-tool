@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <!-- The executable: it serves the engine over MCP. The BC DevTools are referenced by the engine only. -->
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <TargetFramework>net10.0</TargetFramework>
+        <!-- Everything in here is the MCP server until the command line of WP10. -->
+        <RootNamespace>ALCops.Mcp</RootNamespace>
+
+        <!-- Dotnet tool packaging. The package and the command are ALCops.Mcp and alcops-mcp until WP10. -->
+        <PackAsTool>true</PackAsTool>
+        <ToolCommandName>alcops-mcp</ToolCommandName>
+        <!-- The XML doc file exists for IDE0005 only (Directory.Build.props); keep it out of the package. -->
+        <PublishDocumentationFile>false</PublishDocumentationFile>
+        <PackageId>ALCops.Mcp</PackageId>
+        <Title>ALCops MCP Server</Title>
+        <Description>MCP server providing AL code analysis tools for AI assistants.</Description>
+        <PackageLicenseExpression>MIT</PackageLicenseExpression>
+        <PackageProjectUrl>https://alcops.dev</PackageProjectUrl>
+        <PackageReadmeFile>README.md</PackageReadmeFile>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <None Include="README.md" Pack="true" PackagePath="/" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <InternalsVisibleTo Include="ALCops.Mcp.Tests" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <PackageReference Include="ModelContextProtocol" />
+        <PackageReference Include="Microsoft.Extensions.Hosting" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="../ALCops.Engine/ALCops.Engine.csproj" />
+    </ItemGroup>
+</Project>

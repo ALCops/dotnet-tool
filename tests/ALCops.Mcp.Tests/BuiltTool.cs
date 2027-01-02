@@ -35,7 +35,7 @@ internal static class BuiltTool
         string devToolsFolder, IReadOnlyList<(string Method, object Params)> requests,
         IReadOnlyDictionary<string, string>? environment = null, Action<int>? beforeRequest = null)
     {
-        Assert.True(File.Exists(Path.Combine(Folder, "ALCops.Mcp.dll")), $"The build did not copy the tool to {Folder}.");
+        Assert.True(File.Exists(Path.Combine(Folder, "ALCops.dll")), $"The build did not copy the tool to {Folder}.");
 
         var startInfo = new ProcessStartInfo(DotnetHost.Resolve())
         {
@@ -49,7 +49,7 @@ internal static class BuiltTool
         };
         string[] arguments =
         [
-            Path.Combine(Folder, "ALCops.Mcp.dll"),
+            Path.Combine(Folder, "ALCops.dll"),
             "--no-proxy", "--alcops-analyzers", "off", "--devtools-path", devToolsFolder,
         ];
         foreach (var argument in arguments)

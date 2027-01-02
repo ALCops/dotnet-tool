@@ -1,38 +1,25 @@
 <Project Sdk="Microsoft.NET.Sdk">
+    <!-- The engine that every front-end shares (D2): no MCP and no command-line dependency. EngineBoundaryTests checks
+         the references of the built assembly. Not published as a library: its types are internal (D23). -->
     <PropertyGroup>
-        <OutputType>Exe</OutputType>
         <TargetFramework>net10.0</TargetFramework>
+        <IsPackable>false</IsPackable>
 
-        <!-- BC DevTools compile floor. Deliberately the lowest supported stable release: the server
+        <!-- BC DevTools compile floor. Deliberately the lowest supported stable release: the engine
              is compiled against the oldest SDK it must support and runs against whatever newer SDK
              the user has installed. CI overrides these to run its version matrix. -->
         <BcDevToolsVersion Condition="'$(BcDevToolsVersion)'==''">18.0.41.39415</BcDevToolsVersion>
         <BcToolsTfm Condition="'$(BcToolsTfm)'==''">net10.0</BcToolsTfm>
-
-        <!-- Dotnet tool packaging -->
-        <PackAsTool>true</PackAsTool>
-        <ToolCommandName>alcops-mcp</ToolCommandName>
-        <!-- The XML doc file exists for IDE0005 only (Directory.Build.props); keep it out of the package. -->
-        <PublishDocumentationFile>false</PublishDocumentationFile>
-        <PackageId>ALCops.Mcp</PackageId>
-        <Title>ALCops MCP Server</Title>
-        <Description>MCP server providing AL code analysis tools for AI assistants.</Description>
-        <PackageLicenseExpression>MIT</PackageLicenseExpression>
-        <PackageProjectUrl>https://alcops.dev</PackageProjectUrl>
-        <PackageReadmeFile>README.md</PackageReadmeFile>
     </PropertyGroup>
 
     <ItemGroup>
-        <None Include="README.md" Pack="true" PackagePath="/" />
-    </ItemGroup>
-
-    <ItemGroup>
+        <InternalsVisibleTo Include="ALCops" />
         <InternalsVisibleTo Include="ALCops.Mcp.Tests" />
     </ItemGroup>
 
     <ItemGroup>
-        <PackageReference Include="ModelContextProtocol" />
-        <PackageReference Include="Microsoft.Extensions.Hosting" />
+        <!-- IHostedService and ILogger; the host itself is the executable's. -->
+        <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" />
         <PackageReference Include="System.Composition.AttributedModel" />
     </ItemGroup>
 
