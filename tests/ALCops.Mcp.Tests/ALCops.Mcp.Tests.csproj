@@ -77,6 +77,12 @@
         <None Update="**/*.verified.*" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
 
+    <!-- The config schema that the package ships, for ConfigSchemaTests. It travels with the test build, because the CI
+         version matrix has no sources. -->
+    <ItemGroup>
+        <None Include="../../src/ALCops/schemas/*.json" CopyToOutputDirectory="PreserveNewest" LinkBase="schemas" />
+    </ItemGroup>
+
     <!-- Copy test fixture files to output -->
     <ItemGroup>
         <None Include="Fixtures/**/*" CopyToOutputDirectory="PreserveNewest" LinkBase="Fixtures" />

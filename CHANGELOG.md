@@ -4,6 +4,10 @@ Changes to the tool's public contracts ([D23](docs/adr/0023-five-public-contract
 
 ## [Unreleased]
 
+### Added
+
+- The package has the JSON schema of the `--config` file, version 1: `schemas/alcops-config.v1.json` ([D31](docs/adr/0031-version-1-of-the-config-file-has-five-settings-per-project.md)). The file gives each project its analyzers, ruleset, external rulesets setting, package cache folders and assembly probing folders. The server does not read such a file yet: the reader (WP06.2) and the `--config` option (WP06.3) follow.
+
 ### Changed
 
 - `tools/list` no longer has `execution.taskSupport`. ModelContextProtocol 2.0 moved tasks to a separate package. The server never declared the `tasks` capability, so no client could use it.

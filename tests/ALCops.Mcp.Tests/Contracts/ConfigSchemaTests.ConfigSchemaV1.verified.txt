@@ -1,0 +1,61 @@
+﻿{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ALCops configuration file, version 1",
+  "description": "The configuration of each AL project, for the --config option of the ALCops .NET tool.",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "description": "The path or URL of this schema, for editors.",
+      "type": "string"
+    },
+    "version": {
+      "description": "The version of this file format.",
+      "const": 1
+    },
+    "projects": {
+      "description": "The projects. A key is a project folder, the one that holds app.json; a relative key resolves against the folder of this file.",
+      "type": "object",
+      "additionalProperties": {
+        "description": "The settings of one project. A relative path resolves against the project folder.",
+        "type": "object",
+        "properties": {
+          "codeAnalyzers": {
+            "description": "The analyzers: ${CodeCop}, ${UICop}, ${PerTenantExtensionCop}, ${AppSourceCop}, or the path of an analyzer DLL, which can start with ${analyzerFolder}, the folder of the downloaded ALCops analyzers.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "ruleSetPath": {
+            "description": "The ruleset file.",
+            "type": "string"
+          },
+          "enableExternalRulesets": {
+            "description": "Whether a ruleset may include rulesets from a URL.",
+            "type": "boolean"
+          },
+          "packageCachePaths": {
+            "description": "The folders with the symbol packages that the project depends on.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "assemblyProbingPaths": {
+            "description": "The folders with the .NET assemblies that the project uses.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "version",
+    "projects"
+  ],
+  "additionalProperties": false
+}

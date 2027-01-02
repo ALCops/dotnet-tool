@@ -30,6 +30,7 @@ The tool's public contracts ([D23](../docs/adr/0023-five-public-contracts-under-
 | Snapshot | Pins |
 |---|---|
 | `Contracts/ToolsListWireTests.ToolsList.verified.txt` | The native tools' `tools/list` answer (`--no-proxy`): names, titles, descriptions, input schemas, annotations and the order. The proxied `al_*` tools are not pinned (WP08 removes them) |
+| `Contracts/ConfigSchemaTests.ConfigSchemaV1.verified.txt` | The published JSON schema of the `--config` file, version 1 ([D31](../docs/adr/0031-version-1-of-the-config-file-has-five-settings-per-project.md)): `src/ALCops/schemas/alcops-config.v1.json`, word for word |
 
 ### When a snapshot test fails
 
