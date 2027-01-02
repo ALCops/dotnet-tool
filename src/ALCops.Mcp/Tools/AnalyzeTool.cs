@@ -8,6 +8,10 @@ using ModelContextProtocol.Server;
 
 namespace ALCops.Mcp.Tools;
 
+/// <summary>
+/// The one tool that is not the translation of an operation: it calls almcp through the MCP SDK, which the engine
+/// cannot reference. WP07 (#18) makes it an operation that analyzes in this process.
+/// </summary>
 [McpServerToolType]
 public sealed class AnalyzeTool
 {
@@ -33,14 +37,14 @@ public sealed class AnalyzeTool
         try
         {
             if (limit <= 0)
-                return ToolErrors.Invalid("limit must be a positive integer.");
+                return ToolErrors.From(ToolError.Invalid("limit must be a positive integer."));
 
             // Normalized before the proxy checks so a malformed path is Invalid whether or not almcp runs.
             string? normalizedFilePath = null;
             if (filePath is not null)
             {
                 if (!ProjectScope.TryNormalizePath(filePath, trimTrailingSeparator: false, out var full, out var pathMessage, "filePath"))
-                    return ToolErrors.Invalid(pathMessage!);
+                    return ToolErrors.From(ToolError.Invalid(pathMessage!));
                 normalizedFilePath = full;
             }
 
@@ -48,31 +52,31 @@ public sealed class AnalyzeTool
             if (folderPath is not null)
             {
                 if (!ProjectScope.TryNormalizePath(folderPath, trimTrailingSeparator: true, out var full, out var pathMessage, "folderPath"))
-                    return ToolErrors.Invalid(pathMessage!);
+                    return ToolErrors.From(ToolError.Invalid(pathMessage!));
                 normalizedFolderPath = full;
             }
 
             var proxy = services.GetService(typeof(AlMcpProxy)) as AlMcpProxy;
             if (proxy is null)
             {
-                return ToolErrors.Unavailable(UnavailableReason.NoProxy,
+                return ToolErrors.From(ToolError.Unavailable(UnavailableReason.NoProxy,
                     "analyze wraps the proxied al_compile, but this server runs with --no-proxy. " +
-                    "Restart without --no-proxy to use analyze.");
+                    "Restart without --no-proxy to use analyze."));
             }
 
             // IsAvailable never changes and Ready never regresses from false to true, so these two
             // checks are not racy; they are what tells "not installed" apart from "failed to start".
             if (!proxy.IsAvailable)
             {
-                return ToolErrors.Unavailable(UnavailableReason.AlmcpNotFound,
+                return ToolErrors.From(ToolError.Unavailable(UnavailableReason.AlmcpNotFound,
                     "almcp was not found in the DevTools directory, so analyze (which wraps al_compile) is unavailable. " +
-                    "Install BC DevTools 17.0 or later; see the server log on stderr.");
+                    "Install BC DevTools 17.0 or later; see the server log on stderr."));
             }
 
             if (!await proxy.Ready.WaitAsync(cancellationToken))
             {
-                return ToolErrors.Unavailable(UnavailableReason.AlmcpNotReady,
-                    "almcp failed to start; see the server log on stderr.");
+                return ToolErrors.From(ToolError.Unavailable(UnavailableReason.AlmcpNotReady,
+                    "almcp failed to start; see the server log on stderr."));
             }
 
             var callerPassedProjectPath = projectPath is not null;
@@ -88,7 +92,7 @@ public sealed class AnalyzeTool
                 : ProjectScope.Resolve(config, projectPath, out invalidMessage);
 
             if (enrichmentProject is null)
-                return ToolErrors.Invalid(invalidMessage!);
+                return ToolErrors.From(ToolError.Invalid(invalidMessage!));
 
             // Project filter applies when projectPath is explicit or when no file/folder scope was given.
             var projectScopeFilter = callerPassedFileOrFolder && !callerPassedProjectPath ? null : enrichmentProject;
@@ -143,7 +147,7 @@ public sealed class AnalyzeTool
         }
         catch (Exception ex)
         {
-            return ToolErrors.Faulted(ex);
+            return ToolErrors.From(ToolError.Faulted(ex));
         }
     }
 
@@ -154,8 +158,8 @@ public sealed class AnalyzeTool
     internal static CallToolResult MapProxyFailure(CallToolResult result)
     {
         var almcpText = string.Join('\n', result.Content.OfType<TextContentBlock>().Select(b => b.Text));
-        return ToolErrors.Unavailable(UnavailableReason.AlmcpCallFailed,
+        return ToolErrors.From(ToolError.Unavailable(UnavailableReason.AlmcpCallFailed,
             $"The proxied al_compile call failed (almcp may have exited, its session was lost, or al_compile itself reported an error): {almcpText}",
-            almcpText);
+            almcpText));
     }
 }

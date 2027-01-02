@@ -53,4 +53,18 @@ public sealed class ToolResultsTests
             """{"applied":true,"dryRun":false,"diagnosticId":"LC0020","fixTitle":"T","equivalenceKey":"k","filePath":"a.al","changes":[{"filePath":"b.al","diff":"d","truncated":false}]}""",
             Json<ApplyFixResult>(new ApplyFixResult(
                 true, false, "LC0020", "T", "k", "a.al", [new FileChangeReport("b.al", "d", false)])));
+
+    [Fact]
+    public void ApplyFixAll_NothingFound() =>
+        Assert.Equal(
+            """{"applied":false,"dryRun":true,"diagnosticId":"LC0020","diagnosticsFound":0,"message":"m","warning":null}""",
+            Json<ApplyFixAllResult>(new ApplyFixAllNothingFound(false, true, "LC0020", 0, "m", null)));
+
+    [Fact]
+    public void ApplyFixAll_Completed() =>
+        Assert.Equal(
+            """{"applied":true,"dryRun":false,"diagnosticId":"LC0020","fixTitle":"T","equivalenceKey":"k","diagnosticsFound":2,"filesChanged":["a.al"],"changes":[{"filePath":"a.al","diff":"d","truncated":true}],"conflicts":[{"filePath":"b.al","message":"m","kind":"StaleFile"}],"message":null,"unfixedDiagnostics":[{"filePath":"b.al","line":3,"column":5}],"warning":"w"}""",
+            Json<ApplyFixAllResult>(new ApplyFixAllCompleted(
+                true, false, "LC0020", "T", "k", 2, ["a.al"], [new FileChangeReport("a.al", "d", true)],
+                [new FileWriteConflict("b.al", "m")], null, [new FixAllUnfixedDiagnostic("b.al", 3, 5)], "w")));
 }

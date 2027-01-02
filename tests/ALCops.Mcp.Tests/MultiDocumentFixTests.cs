@@ -37,11 +37,11 @@ public sealed class MultiDocumentFixTests
                 SessionManager, Runner, DecoratedProvider.Resolving(Resolver, provider), writer ?? new GuardedFileWriter(),
                 ProjectPath, PathOf("PageA.al"), Rule, 11, 17, key, null, dryRun, CancellationToken.None));
 
-        public Task<ModelContextProtocol.Protocol.CallToolResult> ApplyFixAllAsync(
+        public async Task<ModelContextProtocol.Protocol.CallToolResult> ApplyFixAllAsync(
             CodeFixProvider provider, bool dryRun = false, GuardedFileWriter? writer = null) =>
-            ApplyFixAllTool.RunAsync(
+            ToolResults.From(await ApplyFixAllOperation.RunAsync(
                 SessionManager, Runner, DecoratedProvider.Resolving(Resolver, provider), writer ?? new GuardedFileWriter(),
-                ProjectPath, Rule, "project", null, null, null, dryRun, CancellationToken.None);
+                ProjectPath, Rule, "project", null, null, null, dryRun, CancellationToken.None));
 
         public static readonly string[] AllFiles = ["PageA.al", "PageB.al", "PageC.al", "Codeunit.al"];
 
@@ -114,9 +114,9 @@ public sealed class MultiDocumentFixTests
         Assert.Single(computed.Changes.Single(c => Path.GetFileName(c.FilePath) == "PageA.al").Diagnostics);
 
         // Tool level: every changed file is written, the side edits of both fixes included.
-        var result = await ApplyFixAllTool.RunAsync(
+        var result = ToolResults.From(await ApplyFixAllOperation.RunAsync(
             ctx.SessionManager, ctx.Runner, DecoratedProvider.Resolving(ctx.Resolver, provider), new GuardedFileWriter(),
-            ctx.ProjectPath, Rule, "project", null, null, null, dryRun: false, CancellationToken.None);
+            ctx.ProjectPath, Rule, "project", null, null, null, dryRun: false, CancellationToken.None));
 
         var root = ToolResultAssert.Ok(result);
         Assert.True(root.GetProperty("applied").GetBoolean(), ToolResultAssert.Text(result));
@@ -141,9 +141,9 @@ public sealed class MultiDocumentFixTests
         var root = ToolResultAssert.Error(result, "NotFound", "UnsupportedFix");
         Assert.Contains("adds, removes or renames files", root.GetProperty("message").GetString());
 
-        var fixAll = await ApplyFixAllTool.RunAsync(
+        var fixAll = ToolResults.From(await ApplyFixAllOperation.RunAsync(
             ctx.SessionManager, ctx.Runner, DecoratedProvider.Resolving(ctx.Resolver, new AddDocumentFixProvider()), new GuardedFileWriter(),
-            ctx.ProjectPath, Rule, "project", null, null, null, dryRun: false, CancellationToken.None);
+            ctx.ProjectPath, Rule, "project", null, null, null, dryRun: false, CancellationToken.None));
         ToolResultAssert.Error(fixAll, "NotFound", "UnsupportedFix");
 
         foreach (var name in names)
@@ -368,10 +368,10 @@ public sealed class MultiDocumentFixTests
         var provider = new InterruptedFixProvider(real, async () =>
             await ctx.SessionManager.GetOrLoadProjectAsync(other.ProjectPath));
 
-        var result = await ApplyFixAllTool.RunAsync(
+        var result = ToolResults.From(await ApplyFixAllOperation.RunAsync(
             ctx.SessionManager, ctx.Runner, DecoratedProvider.Resolving(ctx.Resolver, provider), new GuardedFileWriter(),
             ctx.ProjectPath, Rule, scope, scope == "document" ? ctx.PathOf("PageA.al") : null, null, null,
-            dryRun: false, CancellationToken.None);
+            dryRun: false, CancellationToken.None));
 
         var root = ToolResultAssert.Ok(result);
         Assert.True(root.GetProperty("applied").GetBoolean(), ToolResultAssert.Text(result));

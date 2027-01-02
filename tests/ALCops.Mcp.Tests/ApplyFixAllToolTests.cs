@@ -1,6 +1,7 @@
 using System.Text.Json;
 using ALCops.Mcp.Models;
 using ALCops.Mcp.Services;
+using ALCops.Mcp.Services.Operations;
 using ALCops.Mcp.Tools;
 using Microsoft.Dynamics.Nav.CodeAnalysis.CodeFixes;
 using Xunit;
@@ -520,7 +521,7 @@ public class ApplyFixAllToolTests
             [new FixAllFileChange("FileB.al", "old", "new", [new("FileB.al", 10, 1)])],
             [], unfixed);
 
-        var merged = ApplyFixAllTool.MergeUnfixed(result, ["FileB.al"]);
+        var merged = ApplyFixAllOperation.MergeUnfixed(result, ["FileB.al"]);
 
         Assert.Same(result.Unfixed, merged);
     }
@@ -539,7 +540,7 @@ public class ApplyFixAllToolTests
             [], unfixed);
 
         // FileA was written, FileB was skipped as a conflict.
-        var merged = ApplyFixAllTool.MergeUnfixed(result, ["FileA.al"]);
+        var merged = ApplyFixAllOperation.MergeUnfixed(result, ["FileA.al"]);
 
         Assert.Equal(2, merged.Count);
         Assert.Equal(unfixed[0], merged[0]);
@@ -558,7 +559,7 @@ public class ApplyFixAllToolTests
             [new FixAllFileChange("FileB.al", "old", "new", [unfixable, fixable])],
             [], [unfixable]);
 
-        var merged = ApplyFixAllTool.MergeUnfixed(result, []);
+        var merged = ApplyFixAllOperation.MergeUnfixed(result, []);
 
         Assert.Equal(2, merged.Count);
         Assert.Contains(unfixable, merged);
@@ -575,12 +576,12 @@ public class ApplyFixAllToolTests
             [], []);
 
         // Written under a differently cased path: nothing is unwritten, so nothing is appended.
-        var merged = ApplyFixAllTool.MergeUnfixed(result, ["c:\\src\\fileb.al"]);
+        var merged = ApplyFixAllOperation.MergeUnfixed(result, ["c:\\src\\fileb.al"]);
 
         Assert.Empty(merged);
 
         // Not written: a residual under a differently cased path is one of this file, so it is dropped.
-        var refused = ApplyFixAllTool.MergeUnfixed(
+        var refused = ApplyFixAllOperation.MergeUnfixed(
             result with { Unfixed = [new("c:\\src\\fileb.al", 12, 1)] }, []);
 
         Assert.Equal([fileBDiag], refused);
@@ -599,7 +600,7 @@ public class ApplyFixAllToolTests
             ],
             [], [writtenResidual, new("/src/filea.al", 22, 1)]);
 
-        var merged = ApplyFixAllTool.MergeUnfixed(result, ["/src/FileA.al"]);
+        var merged = ApplyFixAllOperation.MergeUnfixed(result, ["/src/FileA.al"]);
 
         Assert.Equal([writtenResidual, unwrittenOriginal], merged);
     }
@@ -625,7 +626,7 @@ public class ApplyFixAllToolTests
             [], [fileAResidual, fileBResidual, untouchedResidual, untouchedResidual]);
 
         // Nothing written (a refusal or a full rollback).
-        var refused = ApplyFixAllTool.MergeUnfixed(result, []);
+        var refused = ApplyFixAllOperation.MergeUnfixed(result, []);
 
         Assert.DoesNotContain(fileAResidual, refused);
         Assert.DoesNotContain(fileBResidual, refused);
@@ -636,7 +637,7 @@ public class ApplyFixAllToolTests
         Assert.Equal(refused.Count, refused.Distinct().Count());
 
         // FileB written, FileA skipped: FileB's residual is real, FileA's is not.
-        var partial = ApplyFixAllTool.MergeUnfixed(result, ["C:\\Src\\FileB.al"]);
+        var partial = ApplyFixAllOperation.MergeUnfixed(result, ["C:\\Src\\FileB.al"]);
 
         Assert.DoesNotContain(fileAResidual, partial);
         Assert.Contains(fileBResidual, partial);
