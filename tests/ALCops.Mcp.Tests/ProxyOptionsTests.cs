@@ -1,4 +1,4 @@
-using ALCops.Mcp.Services;
+using ALCops.Mcp.Proxy;
 using Xunit;
 
 namespace ALCops.Mcp.Tests;

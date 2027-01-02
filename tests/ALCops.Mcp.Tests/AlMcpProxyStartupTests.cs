@@ -3,6 +3,7 @@ using System.IO.Pipelines;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
+using ALCops.Mcp.Proxy;
 using ALCops.Mcp.Services;
 using Microsoft.Extensions.Logging.Abstractions;
 using ModelContextProtocol.Server;

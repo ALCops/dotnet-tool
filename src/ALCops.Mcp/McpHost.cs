@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
+using ALCops.Mcp.Proxy;
 using ALCops.Mcp.Services;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;

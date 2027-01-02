@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Text.Json;
 using ALCops.Mcp.Models;
+using ALCops.Mcp.Proxy;
 using ALCops.Mcp.Services;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;

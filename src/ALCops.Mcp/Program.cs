@@ -1,4 +1,5 @@
 using ALCops.Mcp;
+using ALCops.Mcp.Proxy;
 using ALCops.Mcp.Services;
 
 // Stdout is the JSON-RPC channel, and code in this process writes to Console.Out: the BC compiler prints

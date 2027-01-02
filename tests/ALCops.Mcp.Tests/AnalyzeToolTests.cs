@@ -1,4 +1,5 @@
 using ALCops.Mcp.Models;
+using ALCops.Mcp.Proxy;
 using ALCops.Mcp.Services;
 using ALCops.Mcp.Tools;
 using Microsoft.Extensions.DependencyInjection;

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.CompilerServices;
+using ALCops.Mcp.Proxy;
 using ALCops.Mcp.Services;
 using ALCops.Mcp.Tests.Spikes.EditHost;
 using Microsoft.Extensions.Logging;
