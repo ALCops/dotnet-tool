@@ -112,7 +112,7 @@ Each project has one effective config: analyzers (`al.codeAnalyzers`), ruleset (
 
 Rules:
 
-- Precedence: flags, then `--settingspath`, then the workspace file's inline settings. Microsoft's agentic language server lets the settings file override flags (F7); this tool follows the usual rule that a flag wins.
+- Precedence: flags, then the project's `--config` entry, or else `--settingspath` and then the workspace file's inline settings. A flag wins for every project, also over the project's `--config` entry. A value comes from the first source that sets it, and an empty list or a blank string sets nothing. Microsoft's agentic language server lets the settings file override flags (F7); this tool follows the usual rule that a flag wins.
 - `--config` can't be combined with `--settingspath` or `--workspacefile`.
 - Relative paths resolve against each project folder, as almcp does. The tool resolves `${CodeCop}`-style variables and `${analyzerFolder}`, which points at the downloaded ALCops analyzers.
 - A folder's own `.vscode/settings.json` inside a workspace isn't read. Projects that need different settings use `--config`.
