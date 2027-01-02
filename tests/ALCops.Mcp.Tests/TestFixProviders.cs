@@ -23,7 +23,7 @@ internal sealed class DecoratedProvider(
     public bool HasCodeFix(string diagnosticId) => inner.HasCodeFix(diagnosticId);
 
     /// <summary>
-    /// The analyzer-resolution delegate the tools' <c>RunAsync</c> seam takes: resolves the project's
+    /// The analyzer-resolution delegate the operations' <c>RunAsync</c> seam takes: resolves the project's
     /// real analyzers, then replaces their fix providers with <paramref name="fixProviders"/>.
     /// </summary>
     public static Func<string, IReadOnlyList<string>?, CancellationToken, Task<IAnalyzerProvider>> Resolving(

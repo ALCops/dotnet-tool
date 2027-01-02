@@ -46,4 +46,11 @@ public sealed class ToolResultsTests
         Assert.Equal(
             """{"diagnosticId":"LC0020","filePath":"a.al","line":3,"column":5,"fixes":[{"equivalenceKey":"k","title":"T","providerName":"P"}]}""",
             Json<GetFixesResult>(new GetFixesResult("LC0020", "a.al", 3, 5, [new CodeFixInfo("k", "T", "P")])));
+
+    [Fact]
+    public void ApplyFix() =>
+        Assert.Equal(
+            """{"applied":true,"dryRun":false,"diagnosticId":"LC0020","fixTitle":"T","equivalenceKey":"k","filePath":"a.al","changes":[{"filePath":"b.al","diff":"d","truncated":false}]}""",
+            Json<ApplyFixResult>(new ApplyFixResult(
+                true, false, "LC0020", "T", "k", "a.al", [new FileChangeReport("b.al", "d", false)])));
 }
