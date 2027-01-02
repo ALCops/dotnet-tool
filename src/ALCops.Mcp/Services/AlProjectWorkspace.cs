@@ -307,13 +307,13 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
 
         if (others.FirstOrDefault(p => HasAppId(p.ProjectDefinition, app.AppId)) is { } duplicate)
         {
+            var loaded = FolderOf(duplicate);
             throw new ProjectConflictException(
                 ProjectConflictKind.DuplicateAppId,
                 folder,
-                [FolderOf(duplicate)],
-                $"Cannot {action} {folder}: its app ID {app.AppId} is also the app ID of {FolderOf(duplicate)}, which is " +
-                $"loaded already. Two projects with one app ID cannot be loaded together. Change the id in {appJson} or in " +
-                $"{Path.Combine(FolderOf(duplicate), "app.json")}, or restart the server to use this folder instead.");
+                [loaded],
+                $"Cannot {action} {folder}: its app ID {app.AppId} is also the app ID of {loaded}, which is loaded already" +
+                DuplicateAdvice(folder, loaded));
         }
 
         if (FindCycle(others, project) is { } cycle)
@@ -327,6 +327,22 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
                 $"{string.Join(" -> ", [$"{project.Name} ({folder})", .. steps, project.Name])}. " +
                 $"Remove a dependency from {appJson} or from the app.json of another project in the cycle.");
         }
+    }
+
+    /// <summary>
+    /// The rest of the sentence about a duplicate app ID, and what to do. The two folders can be one app: the loaded one
+    /// has moved, or both paths lead to the same folder. The second is only named as a possibility, not looked up.
+    /// </summary>
+    private static string DuplicateAdvice(string folder, string loaded)
+    {
+        var loadedAppJson = Path.Combine(loaded, "app.json");
+        return File.Exists(loadedAppJson)
+            ? $". Two projects with one app ID cannot be loaded together. If they are two folders, change the id in " +
+              $"{Path.Combine(folder, "app.json")} or in {loadedAppJson}, or restart the server to use this folder instead. " +
+              $"If {folder} is the same folder under another path (a link, junction, mapped drive, UNC path or short name), " +
+              $"nothing is wrong with app.json: use {loaded}."
+            : $" but no longer holds an app.json. It was probably renamed or moved: restart the server to load the project " +
+              $"from {folder}.";
     }
 
     /// <summary>

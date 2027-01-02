@@ -826,10 +826,33 @@ public sealed class AlProjectWorkspaceTests : IDisposable
         Assert.Contains(second, refused.Message, StringComparison.Ordinal);
         Assert.Contains(first.ProjectPath, refused.Message, StringComparison.Ordinal);
         AssertTellsWhichAppJsonToEdit(refused, $"in {Path.Combine(first.ProjectPath, "app.json")}");
+        Assert.Contains("restart the server to use this folder instead", refused.Message, StringComparison.Ordinal);
+        Assert.Contains($"If {second} is the same folder under another path", refused.Message, StringComparison.Ordinal);
+        Assert.EndsWith($"use {first.ProjectPath}.", refused.Message, StringComparison.Ordinal);
         Assert.Same(solution, consumer.Workspace.CurrentSolution);
         Assert.Same(first, await LoadAsync(first.ProjectPath));
         AssertReferences(consumer, projects: [first], symbols: []);
         Assert.Empty(await DiagnosticsAsync(consumer));
+    }
+
+    /// <summary>There is one app, so a change of its id, in an app.json that is gone or in the moved one, is wrong advice.</summary>
+    [Fact]
+    public async Task AMovedProjectFolder_IsRefusedWithTheAdviceToRestart()
+    {
+        var loaded = await LoadAsync(CopyFixture("Dependency"));
+        var moved = Path.Combine(_root, "Moved");
+        Directory.Move(loaded.ProjectPath, moved);
+
+        var refused = await Assert.ThrowsAsync<ProjectConflictException>(() => LoadAsync(moved));
+
+        Assert.Equal(ProjectConflictKind.DuplicateAppId, refused.Kind);
+        Assert.Equal([loaded.ProjectPath], refused.LoadedProjectPaths);
+        Assert.Contains(
+            $"{loaded.ProjectPath}, which is loaded already but no longer holds an app.json.",
+            refused.Message, StringComparison.Ordinal);
+        Assert.Contains("renamed or moved", refused.Message, StringComparison.Ordinal);
+        Assert.EndsWith($"restart the server to load the project from {moved}.", refused.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("Change the id", refused.Message, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>The empty app ID is what the compiler reads when app.json has no id. It identifies nothing.</summary>
