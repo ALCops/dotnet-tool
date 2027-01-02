@@ -1,5 +1,6 @@
 using System.Text.Json;
 using ALCops.Mcp.Models;
+using ALCops.Mcp.Proxy;
 using ALCops.Mcp.Services;
 using ModelContextProtocol.Protocol;
 using Xunit;
@@ -159,7 +160,7 @@ public sealed class CompileDiagnosticsParserTests
         Assert.Equal("LC0001", diags[0].Code);
     }
 
-    // --- Parse(CallToolResult) ---
+    // --- CompileResultReader.Parse(CallToolResult) ---
 
     [Fact]
     public void Parse_CallToolResult_StructuredContentWins()
@@ -173,7 +174,7 @@ public sealed class CompileDiagnosticsParserTests
             Content = [new TextContentBlock { Text = textJson }],
         };
 
-        var (diags, _, _) = CompileDiagnosticsParser.Parse(result);
+        var (diags, _, _) = CompileResultReader.Parse(result);
         Assert.Single(diags);
         Assert.Equal("LC0020", diags[0].Code);
     }
@@ -189,7 +190,7 @@ public sealed class CompileDiagnosticsParserTests
             ],
         };
 
-        var (diags, _, _) = CompileDiagnosticsParser.Parse(result);
+        var (diags, _, _) = CompileResultReader.Parse(result);
         Assert.Single(diags);
         Assert.Equal("LC0020", diags[0].Code);
     }
@@ -202,7 +203,7 @@ public sealed class CompileDiagnosticsParserTests
             Content = [new TextContentBlock { Text = "Compiled successfully." }],
         };
 
-        var ex = Assert.Throws<InvalidOperationException>(() => CompileDiagnosticsParser.Parse(result));
+        var ex = Assert.Throws<InvalidOperationException>(() => CompileResultReader.Parse(result));
         Assert.Contains("almcp returned no JSON payload", ex.Message);
     }
 

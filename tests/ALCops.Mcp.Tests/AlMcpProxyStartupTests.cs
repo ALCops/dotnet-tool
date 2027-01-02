@@ -141,7 +141,7 @@ public sealed class AlMcpProxyStartupTests : IDisposable
                 "al_compile", Args(new { options = new { onlyErrors = false } }), Cts.Token);
 
             Assert.NotEqual(true, result.IsError);
-            Assert.DoesNotContain(CompileDiagnosticsParser.Parse(result).Diagnostics, d => d.Severity == "Error");
+            Assert.DoesNotContain(CompileResultReader.Parse(result).Diagnostics, d => d.Severity == "Error");
         }
         finally
         {
