@@ -28,11 +28,12 @@ internal static class BuiltTool
     /// Starts the tool without almcp and without provisioned analyzers, sends <paramref name="requests"/> one after
     /// the other, and ends its input, which is how a stdio client stops it. A line on stdout that is not JSON does
     /// not end the exchange: it is in <see cref="BuiltToolRun.StandardOutput"/> for the caller to judge. Fails when
-    /// the tool does not answer every request and stop by itself.
+    /// the tool does not answer every request and stop by itself. <paramref name="beforeRequest"/> gets the number of
+    /// every request, from 1, before it is sent.
     /// </summary>
     public static async Task<BuiltToolRun> RunAsync(
         string devToolsFolder, IReadOnlyList<(string Method, object Params)> requests,
-        IReadOnlyDictionary<string, string>? environment = null)
+        IReadOnlyDictionary<string, string>? environment = null, Action<int>? beforeRequest = null)
     {
         Assert.True(File.Exists(Path.Combine(Folder, "ALCops.Mcp.dll")), $"The build did not copy the tool to {Folder}.");
 
@@ -107,6 +108,7 @@ internal static class BuiltTool
             for (var id = 1; id <= requests.Count; id++)
             {
                 var (method, parameters) = requests[id - 1];
+                beforeRequest?.Invoke(id);
                 await SendAsync(new { jsonrpc = "2.0", id, method, @params = parameters });
                 answers.Add(await ReadAnswerAsync(id));
             }

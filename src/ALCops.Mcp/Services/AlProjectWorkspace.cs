@@ -20,11 +20,17 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
     private readonly SemaphoreSlim _symbolGate = new(1, 1);
 
     /// <summary>
-    /// Held by everything that changes the solution. <see cref="SynchronizeProjectReferences"/> replaces the whole
-    /// solution, and a change that it does not know about would get lost. The workspace has a lock of its own for the
-    /// other changes, but does not share it.
+    /// Held by everything that changes the solution. <see cref="SynchronizeProjectReferences"/> and
+    /// <see cref="ReloadProjectAsync"/> replace the whole solution, and a change that they do not know about would get
+    /// lost. The workspace has a lock of its own for the other changes, but does not share it.
     /// </summary>
     private readonly Lock _solutionLock = new();
+
+    /// <summary>
+    /// Per project the references that its app.json declares: <see cref="DeclaredReferences"/>. Read and written inside
+    /// <see cref="_solutionLock"/>.
+    /// </summary>
+    private readonly Dictionary<ProjectId, IReadOnlyList<SymbolReferenceSpecification>> _declaredReferences = [];
 
     /// <summary>
     /// Per project what the compiler reported when it loaded the references, and which of that is about a dependency.
@@ -41,19 +47,21 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
 
     /// <summary>
     /// Describes the project at <paramref name="projectPath"/> (absolute) as <paramref name="appJson"/>, the
-    /// text of its app.json, declares it, without documents and without adding it. Every dependency is a symbol reference that is looked up
-    /// in <paramref name="packageCachePaths"/>. What the compiler has to say about app.json goes into
+    /// text of its app.json, declares it, without documents and without adding it. <paramref name="props"/> is the
+    /// Directory.App.Props.json that fills it in (<see cref="ProjectInputs.Props"/>). Every dependency is a symbol reference that
+    /// is looked up in <paramref name="packageCachePaths"/>. What the compiler has to say about app.json goes into
     /// <paramref name="diagnostics"/>.
     /// </summary>
     /// <exception cref="InvalidOperationException">The compiler cannot read app.json.</exception>
     public ProjectInfo CreateProject(
         string projectPath,
         string appJson,
+        (string Path, string Text)? props,
         IReadOnlyList<string> packageCachePaths,
         IReadOnlyList<string> assemblyProbingPaths,
         List<Diagnostic> diagnostics)
     {
-        var manifest = ReadManifest(projectPath, appJson, diagnostics);
+        var manifest = ReadManifest(projectPath, appJson, props, diagnostics);
 
         return CreateProjectInfo(
             projectPath,
@@ -68,15 +76,16 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
     }
 
     /// <summary>
-    /// What <see cref="FileBasedWorkspace.LoadProjectManifest"/> does, on a text instead of the file. That
-    /// helper reads app.json itself, and never returns when a save has truncated it since the caller
-    /// checked it.
+    /// What <see cref="FileBasedWorkspace.LoadProjectManifest"/> does, on texts instead of the files. That
+    /// helper reads app.json and its props file itself. It never returns when a save has truncated app.json since the
+    /// caller checked it, and goes on without the variables when that happens to the other.
     /// </summary>
-    private static ProjectManifest ReadManifest(string projectPath, string appJson, List<Diagnostic> diagnostics)
+    private static ProjectManifest ReadManifest(
+        string projectPath, string appJson, (string Path, string Text)? props, List<Diagnostic> diagnostics)
     {
         var appJsonPath = Path.Combine(projectPath, "app.json");
-        var props = ProjectManifestProps.LoadFromFile(projectPath, diagnostics);
-        var manifest = ProjectManifest.ReadFromString(appJsonPath, appJson, props, diagnostics)
+        var manifestProps = props is { } file ? ProjectManifestProps.ReadFromString(file.Path, file.Text, diagnostics) : null;
+        var manifest = ProjectManifest.ReadFromString(appJsonPath, appJson, manifestProps, diagnostics)
             ?? throw new InvalidOperationException(
                 $"The compiler cannot read {appJsonPath}: " +
                 string.Join("; ", diagnostics.Select(d => d.GetMessage())));
@@ -99,15 +108,93 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
     {
         lock (_solutionLock)
         {
-            ThrowIfConflicting(projectInfo);
+            ThrowIfConflicting(projectInfo, "load");
             OnProjectAdded(projectInfo);
         }
     }
 
     /// <summary>
+    /// Replaces everything but the documents of the loaded project <paramref name="id"/> by what
+    /// <paramref name="described"/>, from <see cref="CreateProject"/>, says, and synchronizes the project references of
+    /// all projects. It is one step for the same reason as <see cref="SynchronizeProjectReferences"/>, and the project and
+    /// its documents keep their ids, so that a call that is working on the old state still finds them. One reload at a
+    /// time: the caller has the gate.
+    /// <para>
+    /// The reloaded project and the projects that depend on it load their packages again. The compiler's shared
+    /// loader gives them the modules it has, so <paramref name="packagesChanged"/> first makes it forget those that
+    /// the project declares. What it cannot be made to forget through a public API is the list of dependencies of a
+    /// package, which it also keeps for a package it did not find (F15, #123).
+    /// </para>
+    /// </summary>
+    /// <exception cref="ProjectConflictException">As for <see cref="AddProject"/>. Nothing is changed.</exception>
+    public async Task ReloadProjectAsync(
+        ProjectId id, ProjectInfo described, bool packagesChanged, CancellationToken ct)
+    {
+        IReadOnlyList<(Project Project, Project Target)> connected;
+
+        // No project loads packages now, which could put the old ones back into the shared loader.
+        await _symbolGate.WaitAsync(ct);
+        try
+        {
+            lock (_solutionLock)
+            {
+                var solution = CurrentSolution;
+                var loaded = solution.GetProject(id)!;
+                var reloaded = WithId(described, id).WithDocuments(CreateProjectInfo(loaded).Documents);
+                ThrowIfConflicting(reloaded, "reload");
+
+                // Only for its effect on the loader: the solution that it returns is not used.
+                if (packagesChanged)
+                    _ = solution.RemoveSymbolReferences(id, [.. DeclaredReferences(loaded), .. reloaded.SymbolReferences]);
+
+                _declaredReferences[id] = reloaded.SymbolReferences;
+                var changed = Synchronize(solution.RemoveProject(id).AddProject(reloaded), out connected);
+
+                // Setting the package caches, here to what they are, is what makes the compiler load references again.
+                changed = changed.GetProjectDependencyGraph().GetProjectsThatTransitivelyDependOnThisProject(id)
+                    .Aggregate(changed, (fork, dependent) =>
+                        fork.WithProjectPackageCachePath(dependent, fork.GetProject(dependent)!.PackageCachePaths));
+
+                _ = RaiseWorkspaceChangedEventAsync(
+                    WorkspaceChangeKind.ProjectReloaded, solution, SetCurrentSolution(changed), id);
+
+                // The reloaded project gets all its project references anew. Only those that it did not have are news.
+                connected = [.. connected.Where(c => c.Project.Id != id
+                    || loaded.ProjectReferences.All(reference => reference.ProjectId != c.Target.Id))];
+            }
+
+            _loadFailures.TryRemove(id, out _);
+        }
+        finally
+        {
+            _symbolGate.Release();
+        }
+
+        LogConnected(connected);
+    }
+
+    /// <summary>What <see cref="CreateProject"/> sets, with another id: <see cref="ProjectInfo"/> cannot change it.</summary>
+    private static ProjectInfo WithId(ProjectInfo info, ProjectId id) =>
+        ProjectInfo.Create(
+            id,
+            info.Version,
+            info.Name,
+            info.AssemblyName,
+            info.Language,
+            info.FilePath,
+            packageCachePaths: info.PackageCachePaths,
+            compilationOptions: info.CompilationOptions,
+            parseOptions: info.ParseOptions,
+            symbolReferences: info.SymbolReferences,
+            internalsVisibleToModules: info.InternalsVisibleToModules,
+            assemblyProbingPaths: info.AssemblyProbingPaths,
+            projectDefinition: info.ProjectDefinition);
+
+    /// <summary>
     /// Replaces every symbol reference that a loaded project satisfies, by app ID and version, by a project
     /// reference, as Microsoft's hosts do (D29): the project then compiles against the source and no longer
     /// against a package. The compiler's workspace never does this itself, so it has to run after every add.
+    /// A project reference that no longer satisfies what app.json declares becomes that symbol reference again.
     /// Does nothing when there is nothing to replace.
     /// <para>
     /// All references change in one step, so that no snapshot has a project reference next to the symbol reference
@@ -119,35 +206,81 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
     /// <exception cref="InvalidOperationException">The references would make a cycle. Nothing is changed.</exception>
     public void SynchronizeProjectReferences()
     {
-        List<(Project Project, Project Target)> added;
+        IReadOnlyList<(Project Project, Project Target)> connected;
         lock (_solutionLock)
         {
             var solution = CurrentSolution;
-            var replaced = (
-                from project in solution.Projects
-                from symbol in project.SymbolReferences
-                from target in solution.Projects
-                where target.Id != project.Id && IsSatisfiedBy(symbol, target)
-                select (Project: project, Symbol: symbol, Target: target)).ToList();
-            if (replaced.Count == 0)
+            var synchronized = Synchronize(solution, out connected);
+            if (synchronized == solution)
                 return;
 
-            // app.json can declare a dependency twice.
-            added = [.. replaced
-                .Select(r => (r.Project, r.Target))
-                .Distinct()
-                .Where(r => r.Project.ProjectReferences.All(reference => reference.ProjectId != r.Target.Id))];
-
-            // Looks for a cycle in all references together.
-            var synchronized = added.Aggregate(solution, (fork, a) =>
-                fork.AddProjectReference(a.Project.Id, new ProjectReference(a.Target.Id, a.Target.FilePath!)));
-            synchronized = replaced.Aggregate(synchronized, (fork, r) => fork.RemoveSymbolReference(r.Project.Id, r.Symbol));
-
-            var current = SetCurrentSolution(synchronized);
-            _ = RaiseWorkspaceChangedEventAsync(WorkspaceChangeKind.SolutionChanged, solution, current);
+            _ = RaiseWorkspaceChangedEventAsync(
+                WorkspaceChangeKind.SolutionChanged, solution, SetCurrentSolution(synchronized));
         }
 
-        foreach (var (project, target) in added)
+        LogConnected(connected);
+    }
+
+    /// <summary>
+    /// <paramref name="solution"/> with the references of <see cref="SynchronizeProjectReferences"/>, and in
+    /// <paramref name="connected"/> the project references that are new.
+    /// </summary>
+    private Solution Synchronize(Solution solution, out IReadOnlyList<(Project Project, Project Target)> connected)
+    {
+        var references = (
+            from project in solution.Projects
+            from symbol in DeclaredReferences(project)
+            select (Project: project, Symbol: symbol, Target: solution.Projects.FirstOrDefault(
+                target => target.Id != project.Id && IsSatisfiedBy(symbol, target)))).ToLookup(r => r.Project.Id);
+
+        // All that go before any that come: the order of a dependency that turned around.
+        var added = new List<(Project Project, Project Target)>();
+        var synchronized = solution;
+        foreach (var project in solution.Projects)
+        {
+            // app.json can declare a dependency twice.
+            var targets = references[project.Id].Select(r => r.Target).OfType<Project>().Distinct().ToList();
+            added.AddRange(targets
+                .Where(target => project.ProjectReferences.All(reference => reference.ProjectId != target.Id))
+                .Select(target => (project, target)));
+            synchronized = project.ProjectReferences
+                .Where(reference => targets.All(target => target.Id != reference.ProjectId))
+                .Aggregate(synchronized, (fork, reference) => fork.RemoveProjectReference(project.Id, reference));
+        }
+
+        // Looks for a cycle in all references together.
+        synchronized = added.Aggregate(synchronized, (fork, a) =>
+            fork.AddProjectReference(a.Project.Id, new ProjectReference(a.Target.Id, a.Target.FilePath!)));
+
+        foreach (var project in solution.Projects)
+        {
+            var symbols = references[project.Id].Where(r => r.Target is null).Select(r => r.Symbol).ToList();
+            var replaced = project.SymbolReferences.Except(symbols).ToList();
+            if (replaced.Count > 0)
+                synchronized = synchronized.RemoveSymbolReferences(project.Id, replaced);
+            if (!symbols.SequenceEqual(synchronized.GetProject(project.Id)!.SymbolReferences))
+                synchronized = synchronized.WithProjectSymbolReferences(project.Id, symbols);
+        }
+
+        connected = added;
+        return synchronized;
+    }
+
+    /// <summary>
+    /// The references of app.json. Once a project reference has replaced one of them, the solution no longer has it nor
+    /// the version that was asked for. <see cref="Synchronize"/> does that and calls this first, so the references are
+    /// complete when they are recorded.
+    /// </summary>
+    private IReadOnlyList<SymbolReferenceSpecification> DeclaredReferences(Project project)
+    {
+        if (!_declaredReferences.TryGetValue(project.Id, out var references))
+            _declaredReferences[project.Id] = references = project.SymbolReferences;
+        return references;
+    }
+
+    private static void LogConnected(IReadOnlyList<(Project Project, Project Target)> connected)
+    {
+        foreach (var (project, target) in connected)
             Console.Error.WriteLine($"{FolderOf(project)} now compiles against the source of {target.Name} in {FolderOf(target)}.");
     }
 
@@ -161,76 +294,72 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
 
     private static string FolderOf(Project project) => Path.GetDirectoryName(project.FilePath)!;
 
-    private void ThrowIfConflicting(ProjectInfo added)
+    /// <summary>
+    /// Compares <paramref name="project"/>, a new one or a loaded one with another app.json, with the other loaded
+    /// projects. <paramref name="action"/> is what the message says cannot be done: "load" or "reload".
+    /// </summary>
+    private void ThrowIfConflicting(ProjectInfo project, string action)
     {
-        var solution = CurrentSolution;
-        var app = added.ProjectDefinition!;
-        var folder = Path.GetDirectoryName(added.FilePath)!;
+        var others = CurrentSolution.Projects.Where(p => p.Id != project.Id).ToList();
+        var app = project.ProjectDefinition!;
+        var folder = Path.GetDirectoryName(project.FilePath)!;
+        var appJson = Path.Combine(folder, "app.json");
 
-        if (solution.Projects.FirstOrDefault(p => HasAppId(p.ProjectDefinition, app.AppId)) is { } duplicate)
+        if (others.FirstOrDefault(p => HasAppId(p.ProjectDefinition, app.AppId)) is { } duplicate)
         {
             throw new ProjectConflictException(
                 ProjectConflictKind.DuplicateAppId,
                 folder,
                 [FolderOf(duplicate)],
-                $"Cannot load {folder}: its app ID {app.AppId} is also the app ID of {FolderOf(duplicate)}, which is " +
-                "loaded already. Two projects with one app ID cannot be loaded together. Change the id in " +
-                $"{Path.Combine(folder, "app.json")}, or restart the server to use this folder instead. Also restart the " +
-                "server after changing the app.json of a loaded project, which is not read again.");
+                $"Cannot {action} {folder}: its app ID {app.AppId} is also the app ID of {FolderOf(duplicate)}, which is " +
+                $"loaded already. Two projects with one app ID cannot be loaded together. Change the id in {appJson} or in " +
+                $"{Path.Combine(FolderOf(duplicate), "app.json")}, or restart the server to use this folder instead.");
         }
 
-        if (FindCycle(solution, added) is { } cycle)
+        if (FindCycle(others, project) is { } cycle)
         {
             var steps = cycle.Select(p => $"{p.Name} ({FolderOf(p)})");
             throw new ProjectConflictException(
                 ProjectConflictKind.DependencyCycle,
                 folder,
                 [.. cycle.Select(FolderOf)],
-                $"Cannot load {folder}: its dependencies make a cycle with the loaded projects: " +
-                $"{string.Join(" -> ", [$"{added.Name} ({folder})", .. steps, added.Name])}. " +
-                $"Remove the dependency from {Path.Combine(folder, "app.json")}, or restart the server after changing " +
-                "the app.json of a loaded project, which is not read again.");
+                $"Cannot {action} {folder}: its dependencies make a cycle with the loaded projects: " +
+                $"{string.Join(" -> ", [$"{project.Name} ({folder})", .. steps, project.Name])}. " +
+                $"Remove a dependency from {appJson} or from the app.json of another project in the cycle.");
         }
     }
 
     /// <summary>
-    /// The loaded projects between <paramref name="added"/> and itself, in the order of the dependencies, or
+    /// The loaded projects between <paramref name="project"/> and itself, in the order of the dependencies, or
     /// null. By app ID only: a project that is too old to satisfy a dependency is on the cycle as well. A
     /// project that depends on itself is not a cycle here; the compiler reports that about app.json.
     /// </summary>
-    private static List<Project>? FindCycle(Solution solution, ProjectInfo added)
+    private List<Project>? FindCycle(IReadOnlyCollection<Project> others, ProjectInfo project)
     {
         var visited = new HashSet<ProjectId>();
         var path = new List<Project>();
 
-        return Loaded(added.SymbolReferences).Any(LeadsBack) ? path : null;
+        return Loaded(project.SymbolReferences).Any(LeadsBack) ? path : null;
 
-        bool LeadsBack(Project project)
+        bool LeadsBack(Project dependency)
         {
-            if (!visited.Add(project.Id))
+            if (!visited.Add(dependency.Id))
                 return false;
 
-            path.Add(project);
-            if (project.SymbolReferences.Any(r => HasAppId(added.ProjectDefinition, r.AppId))
-                || ReferencedProjects(project).Any(LeadsBack))
-            {
+            path.Add(dependency);
+            var references = DeclaredReferences(dependency);
+            if (references.Any(r => HasAppId(project.ProjectDefinition, r.AppId)) || Loaded(references).Any(LeadsBack))
                 return true;
-            }
 
             path.RemoveAt(path.Count - 1);
             return false;
         }
 
-        // A project that satisfies a reference has replaced it, and one that is too old has not.
-        IEnumerable<Project> ReferencedProjects(Project project) =>
-            project.ProjectReferences.Select(reference => solution.GetProject(reference.ProjectId)!)
-                .Concat(Loaded(project.SymbolReferences));
-
         IEnumerable<Project> Loaded(IEnumerable<SymbolReferenceSpecification> references) =>
             from reference in references
-            from project in solution.Projects
-            where HasAppId(project.ProjectDefinition, reference.AppId)
-            select project;
+            from other in others
+            where HasAppId(other.ProjectDefinition, reference.AppId)
+            select other;
     }
 
     // The solution has changed when these return; the task is about the workspace's event.
@@ -261,6 +390,8 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
     /// look in each other's cache, and a package missed that way stays missing. So the load happens here,
     /// one project at a time; later compilations of the project reuse what it found. The packages of the loaded
     /// projects it depends on load with it, project by project in the order in which they were added to the workspace.
+    /// <paramref name="project"/> can be from before a reload: the loader takes the package caches from the current
+    /// solution and not from the snapshot, so that the old ones are not read again.
     /// </para>
     /// <para>
     /// The first compilation of a project logs the dependencies that could not be loaded, for that project and for
