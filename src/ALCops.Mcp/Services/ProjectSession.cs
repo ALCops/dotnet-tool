@@ -5,11 +5,6 @@ using Microsoft.Dynamics.Nav.CodeAnalysis.Workspaces;
 
 namespace ALCops.Mcp.Services;
 
-internal readonly record struct FileStamp(long Length, DateTime LastWriteTimeUtc)
-{
-    public static FileStamp Of(FileInfo fi) => new(fi.Length, fi.LastWriteTimeUtc);
-}
-
 internal sealed record TrackedDocument(DocumentId Id, FileStamp Stamp);
 
 public readonly record struct RefreshSummary(int Updated, int Added, int Removed)
@@ -24,10 +19,15 @@ public readonly record struct RefreshSummary(int Updated, int Added, int Removed
 /// </summary>
 public sealed class ProjectSession : IDisposable
 {
-    private readonly SemaphoreSlim _gate = new(1, 1);
     private volatile bool _disposed;
     private ImmutableDictionary<string, TrackedDocument> _documents;
     private ImmutableDictionary<string, DocumentId> _filePathToDocumentId;
+
+    /// <summary>Held by a running refresh. Never disposed: it holds no wait handle, and a refresh may still be in it.</summary>
+    internal SemaphoreSlim RefreshGate { get; } = new(1, 1);
+
+    /// <summary>What the project was last loaded from. Written inside the load gate of the <see cref="ProjectSessionManager"/>.</summary>
+    internal ProjectInputs Inputs { get; set; }
 
     internal AlProjectWorkspace Workspace { get; }
     public ProjectId ProjectId { get; }
@@ -39,11 +39,13 @@ public sealed class ProjectSession : IDisposable
         AlProjectWorkspace workspace,
         ProjectId projectId,
         string projectPath,
+        ProjectInputs inputs,
         ImmutableDictionary<string, TrackedDocument> documents)
     {
         Workspace = workspace;
         ProjectId = projectId;
         ProjectPath = projectPath;
+        Inputs = inputs;
         _documents = documents;
         _filePathToDocumentId = BuildDocumentIdMap(documents);
     }
@@ -74,14 +76,15 @@ public sealed class ProjectSession : IDisposable
             : null;
 
     /// <summary>
-    /// Incrementally syncs the workspace with on-disk changes: only changed/added/removed
+    /// Incrementally syncs the .al files with on-disk changes: only changed/added/removed
     /// documents are touched, so untouched documents keep their DocumentId and compilation state.
+    /// The other <see cref="Inputs"/> are the <see cref="ProjectSessionManager"/>'s, which reloads the project.
     /// Mutations go through Workspace.OnDocument* (like almcp's ProjectWatcher), never
     /// TryApplyChanges on a forked solution.
     /// </summary>
     public async Task<RefreshSummary> RefreshFromDiskAsync(CancellationToken ct = default)
     {
-        await _gate.WaitAsync(ct);
+        await RefreshGate.WaitAsync(ct);
         ImmutableDictionary<string, TrackedDocument>.Builder? newDocs = null;
         int updated = 0, added = 0, removed = 0;
         try
@@ -180,8 +183,7 @@ public sealed class ProjectSession : IDisposable
                     _filePathToDocumentId = BuildDocumentIdMap(_documents);
             }
 
-            try { _gate.Release(); }
-            catch (ObjectDisposedException) { }
+            RefreshGate.Release();
         }
     }
 
@@ -189,16 +191,17 @@ public sealed class ProjectSession : IDisposable
     /// Refuses further refreshes and waits up to 5 seconds for a running one. The workspace stays: it is
     /// shared, and its owner disposes it.
     /// </summary>
-    public void Dispose()
+    public void Dispose() => Stop(TimeSpan.FromSeconds(5));
+
+    /// <summary><see cref="Dispose"/> with a wait of its own. False when a refresh is still running after it.</summary>
+    internal bool Stop(TimeSpan timeout)
     {
-        if (_disposed) return;
         _disposed = true;
-        if (_gate.Wait(TimeSpan.FromSeconds(5)))
-        {
-            _gate.Release();
-            _gate.Dispose();
-        }
-        // Timed out: leak the gate rather than dispose it with a pending waiter.
+        if (!RefreshGate.Wait(timeout))
+            return false;
+
+        RefreshGate.Release();
+        return true;
     }
 
     internal static FileStamp? TryStat(string path)

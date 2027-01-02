@@ -149,7 +149,7 @@ public sealed class AlProjectWorkspaceTests : IDisposable
         using var workspace = new AlProjectWorkspace();
         var diagnostics = new List<Diagnostic>();
 
-        var info = await Task.Run(() => workspace.CreateProject(project, checkedText, [], [], diagnostics))
+        var info = await Task.Run(() => workspace.CreateProject(project, checkedText, null, [], [], diagnostics))
             .WaitAsync(TimeSpan.FromSeconds(30));
 
         Assert.Equal("AppJsonOptions", info.AssemblyName);
@@ -162,19 +162,20 @@ public sealed class AlProjectWorkspaceTests : IDisposable
     /// Directory.App.Props.json in a folder above, and it validates the values.
     /// </summary>
     [Fact]
-    public void TheManifest_UsesDirectoryPropsAndIsValidated()
+    public async Task TheManifest_UsesDirectoryPropsAndIsValidated()
     {
         var project = CopyFixture("AppJsonOptionsProject");
-        File.WriteAllText(
+        await File.WriteAllTextAsync(
             Path.Combine(Path.GetDirectoryName(project)!, "Directory.App.Props.json"),
-            """{ "variables": { "AppName": "From Props" } }""");
+            """{ "variables": { "AppName": "From Props" } }""", _cts.Token);
         TestAnalyzers.SetAppJson(project, "name", "\"$(AppName)\"");
         TestAnalyzers.SetAppJson(project, "publisher", "\" ALCops\"");
         using var workspace = new AlProjectWorkspace();
         var diagnostics = new List<Diagnostic>();
 
+        var inputs = await ProjectInputs.ReadAsync(project, previous: null, _cts.Token);
         var info = workspace.CreateProject(
-            project, File.ReadAllText(Path.Combine(project, "app.json")), [], [], diagnostics);
+            project, await File.ReadAllTextAsync(Path.Combine(project, "app.json"), _cts.Token), inputs.Props, [], [], diagnostics);
 
         Assert.Equal("From Props", info.AssemblyName);
         Assert.Contains("publisher", Assert.Single(diagnostics).GetMessage(), StringComparison.Ordinal);
@@ -769,7 +770,7 @@ public sealed class AlProjectWorkspaceTests : IDisposable
             $"Dependency ({dependency}) -> DependencyConsumer ({consumer.ProjectPath}) -> " +
             $"DependencyPropagator ({middle.ProjectPath}) -> Dependency.",
             refused.Message, StringComparison.Ordinal);
-        AssertTellsWhichAppJsonToEdit(refused);
+        AssertTellsWhichAppJsonToEdit(refused, "from the app.json of another project in the cycle");
         Assert.Same(solution, consumer.Workspace.CurrentSolution);
         Assert.Same(consumer, await LoadAsync(consumer.ProjectPath));
 
@@ -824,7 +825,7 @@ public sealed class AlProjectWorkspaceTests : IDisposable
         Assert.Equal([first.ProjectPath], refused.LoadedProjectPaths);
         Assert.Contains(second, refused.Message, StringComparison.Ordinal);
         Assert.Contains(first.ProjectPath, refused.Message, StringComparison.Ordinal);
-        AssertTellsWhichAppJsonToEdit(refused);
+        AssertTellsWhichAppJsonToEdit(refused, $"in {Path.Combine(first.ProjectPath, "app.json")}");
         Assert.Same(solution, consumer.Workspace.CurrentSolution);
         Assert.Same(first, await LoadAsync(first.ProjectPath));
         AssertReferences(consumer, projects: [first], symbols: []);
@@ -1193,12 +1194,11 @@ public sealed class AlProjectWorkspaceTests : IDisposable
         Assert.Equal(symbols, session.GetProject().SymbolReferences.Select(reference => reference.Name));
     }
 
-    /// <summary>The app.json of a loaded project is not read again (F15), so editing that one takes a restart.</summary>
-    private static void AssertTellsWhichAppJsonToEdit(ProjectConflictException refused)
+    /// <summary>Of either side: the app.json of a loaded project is read again as well (F15).</summary>
+    private static void AssertTellsWhichAppJsonToEdit(ProjectConflictException refused, string loaded)
     {
         Assert.Contains(Path.Combine(refused.ProjectPath, "app.json"), refused.Message, StringComparison.Ordinal);
-        Assert.Contains(
-            "the server after changing the app.json of a loaded project", refused.Message, StringComparison.Ordinal);
+        Assert.Contains($"or {loaded}", refused.Message, StringComparison.Ordinal);
     }
 
     private const int ManyDependencies = 30;

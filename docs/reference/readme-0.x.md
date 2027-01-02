@@ -141,7 +141,7 @@ The recommended `al.codeAnalyzers` configuration:
 }
 ```
 
-The same analyzer, ruleset and `al.packageCachePath` configuration is passed to the child `almcp` at startup, so `al_compile` and `get_fixes` always agree about which rules run, which are suppressed, and where symbols come from.
+The same analyzer, ruleset and `al.packageCachePath` configuration is passed to the child `almcp` at startup; after a change to it, `get_fixes` follows the change and `al_compile` keeps what `almcp` read until the server restarts.
 
 Browse the ALCops rules reference at [alcops.dev/docs/analyzers](https://alcops.dev/docs/analyzers/).
 
