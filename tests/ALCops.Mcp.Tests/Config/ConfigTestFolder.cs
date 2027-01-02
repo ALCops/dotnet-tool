@@ -53,11 +53,11 @@ internal sealed class ConfigTestFolder : IDisposable
     public string WriteConfig(string settings) =>
         Write("alcops.json", $$"""{ "version": 1, "projects": { "App": {{settings}} } }""");
 
-    public ProjectConfig Resolve(ConfigOptions options, string? project = null) =>
+    public ProjectConfig Resolve(ConfigOptions options, string? project = null, string? provisionedFolder = null) =>
         new ProjectConfigResolver(
             ConfigSources.Read(options),
             new ExternalAnalyzerLoader(
-                new BcToolsLocator(Path.Combine(Root, "devtools")), () => Path.GetDirectoryName(ProvisionedCop)))
+                new BcToolsLocator(Path.Combine(Root, "devtools")), () => provisionedFolder ?? Path.GetDirectoryName(ProvisionedCop)))
         .Resolve(project ?? Project);
 
     public void Dispose() => Directory.Delete(Root, recursive: true);

@@ -466,6 +466,53 @@ public sealed class ProjectConfigTests : IDisposable
             _folder.Resolve(new ConfigOptions { CodeAnalyzers = specs }).Analyzers.Value);
     }
 
+    /// <summary>A path without a drive gets the one of the project, not the one of the working directory.</summary>
+    [WindowsFact]
+    public void APathWithoutADrive_IsOnTheDriveOfTheProject()
+    {
+        var drive = Directory.GetCurrentDirectory().StartsWith("Q:", StringComparison.OrdinalIgnoreCase) ? "R:" : "Q:";
+
+        var config = _folder.Resolve(
+            new ConfigOptions
+            {
+                CodeAnalyzers = [@"\cops\My.dll"],
+                Ruleset = @"\my.ruleset.json",
+                PackageCachePath = [@"\packages"],
+                AssemblyProbingPaths = [@"\dlls"],
+            },
+            $@"{drive}\repo\App");
+
+        Assert.Equal($@"{drive}\cops\My.dll", Assert.Single(config.Analyzers.Value).DllPath);
+        Assert.Equal($@"{drive}\my.ruleset.json", config.RulesetPath.Value);
+        Assert.Equal([$@"{drive}\packages"], config.PackageCachePaths.Value);
+        Assert.Equal([$@"{drive}\dlls"], config.AssemblyProbingPaths.Value);
+    }
+
+    /// <summary><c>ALCOPS_ANALYZERS_CACHE</c> can be relative, and is then relative to the working directory.</summary>
+    [Fact]
+    public void ARelativeProvisionedFolder_IsNotRelativeToTheProject()
+    {
+        var relative = Path.GetRelativePath(Directory.GetCurrentDirectory(), Path.GetDirectoryName(_folder.ProvisionedCop)!);
+
+        var config = _folder.Resolve(
+            new ConfigOptions { CodeAnalyzers = ["${analyzerFolder}ALCops.LinterCop.dll"] }, provisionedFolder: relative);
+
+        Assert.Equal(_folder.ProvisionedCop, Assert.Single(config.Analyzers.Value).DllPath);
+    }
+
+    [Fact]
+    public void AFolderWithAndWithoutATrailingSeparator_IsListedOnce()
+    {
+        var config = _folder.Resolve(new ConfigOptions
+        {
+            PackageCachePath = ["packages", "packages/"],
+            AssemblyProbingPaths = ["dlls/", "./dlls"],
+        });
+
+        Assert.Equal([InProject("packages")], config.PackageCachePaths.Value);
+        Assert.Equal([InProject("dlls")], config.AssemblyProbingPaths.Value);
+    }
+
     // ---- The log --------------------------------------------------------------------------------------------------
 
     [Fact]
@@ -508,5 +555,15 @@ public sealed class ProjectConfigTests : IDisposable
                 Assert.Contains($"ruleset {InProject("my.json")} (not found) [--ruleset]", line);
             },
             line => Assert.Contains("ruleset https://example.com/my.json [--ruleset]", line));
+    }
+}
+
+/// <summary>Skips on Linux and macOS, where a path has no drive.</summary>
+internal sealed class WindowsFactAttribute : FactAttribute
+{
+    public WindowsFactAttribute()
+    {
+        if (!OperatingSystem.IsWindows())
+            Skip = "Only on Windows: a path has no drive elsewhere.";
     }
 }

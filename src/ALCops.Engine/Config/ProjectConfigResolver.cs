@@ -31,12 +31,25 @@ internal sealed class ProjectConfigResolver(ConfigSources sources, ExternalAnaly
         ConfigValue<T>? First<T>(Func<ConfigSettings, ConfigValue<T>?> setting) =>
             settings.Select(setting).FirstOrDefault(value => value is not null);
 
-        ConfiguredAnalyzer ResolveAnalyzer(string spec) => new(
-            spec, analyzerLoader.ResolveDllPath(AnalyzerSpec.Parse(spec), project) is { } path ? Path.GetFullPath(path) : null);
+        ConfiguredAnalyzer ResolveAnalyzer(string text)
+        {
+            var spec = AnalyzerSpec.Parse(text);
+            var path = analyzerLoader.ResolveDllPath(spec, project);
+
+            // Not the project for a variable: ALCOPS_ANALYZERS_CACHE can be relative to the working directory.
+            return new(text, path is null ? null
+                : spec.Kind == AnalyzerSpecKind.DllPath ? Path.GetFullPath(path, project)
+                : Path.GetFullPath(path));
+        }
 
         string ResolveRuleset(string path) => RulesetLoader.IsUrl(path) ? path : Path.GetFullPath(path, project);
 
         ConfigValue<IReadOnlyList<string>> ResolvePaths(ConfigValue<IReadOnlyList<string>> paths) => new(
-            [.. paths.Value.Select(path => Path.GetFullPath(path, project)).Distinct(ProjectScope.PathComparer)], paths.Source);
+            [
+                .. paths.Value
+                    .Select(path => ProjectScope.Normalize(Path.GetFullPath(path, project)))
+                    .Distinct(ProjectScope.PathComparer),
+            ],
+            paths.Source);
     }
 }
