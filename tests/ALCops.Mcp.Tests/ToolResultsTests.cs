@@ -40,4 +40,10 @@ public sealed class ToolResultsTests
             """{"rules":[{"id":"LC0001","title":"T","description":"D","severity":"Warning","category":"C","copName":"LinterCop","hasCodeFix":true,"helpUri":null}],"warnings":["w"]}""",
             Json<ListRulesResult>(new VerboseRuleList(
                 [new RuleInfo("LC0001", "T", "D", "Warning", "C", "LinterCop", true, null)], ["w"])));
+
+    [Fact]
+    public void GetFixes() =>
+        Assert.Equal(
+            """{"diagnosticId":"LC0020","filePath":"a.al","line":3,"column":5,"fixes":[{"equivalenceKey":"k","title":"T","providerName":"P"}]}""",
+            Json<GetFixesResult>(new GetFixesResult("LC0020", "a.al", 3, 5, [new CodeFixInfo("k", "T", "P")])));
 }
