@@ -241,7 +241,7 @@ public sealed class ConfigErrorTests : IDisposable
     [InlineData("--settingspath", """{ "al.ruleSetPath": "\uD800" }""", "'al.ruleSetPath' is not valid text.")]
     [InlineData("--settingspath", """{ "al.codeAnalyzers": ["a", "\uDC00"] }""", "'al.codeAnalyzers' is not valid text.")]
     [InlineData("--workspacefile", """{ "folders": [{ "path": "\uD800" }] }""", "'path' in 'folders' is not valid text.")]
-    [InlineData("--settingspath", """{ "al.ruleSetPath\uD800": 1 }""", "a key is not valid text.")]
+    [InlineData("--settingspath", """{ "al.\uD800uleSetPath": 1 }""", "a key is not valid text.")]
     [InlineData("--config", """{ "version": 1, "projects": { "\uD800": {} } }""", "a key is not valid text.")]
     [InlineData(
         "--config",
