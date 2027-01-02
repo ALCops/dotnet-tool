@@ -75,7 +75,7 @@ NuGet package "ALCops" (DotnetTool + McpServer), command "alcops"
     verbs        analyze | rules | fixes | fix | fix-all | detect-tfm | download
 ```
 
-Project names are a proposal. Rules:
+Rules:
 
 - The engine has no MCP or command-line dependency; a test enforces it ([D2](adr/0002-one-engine-library-and-one-alcops-command.md)).
 - Operations return a result or a `ToolError`. Hosts only translate them: to MCP results, or to JSON output and an exit code.

@@ -2,6 +2,8 @@
 
 Run them with `dotnet test --configuration Release`; the build and the BC DevTools are described in [AGENTS.md](../AGENTS.md).
 
+`ALCops.Mcp.Tests` tests both projects in `src/`: the engine (`ALCops.Engine`) and the executable (`ALCops`). Their types are internal and visible to the tests through `InternalsVisibleTo`. An xunit test class is public, so a member of it that has such a type in its signature is `internal`, and a `[Theory]` takes an engine enum by name (`nameof`). `Architecture/EngineBoundaryTests.cs` checks that the engine references neither the MCP SDK nor System.CommandLine and has no public types. The build copies the output of the executable, with the engine and without the BC DevTools DLLs, to `built-tool/` in the test output; `BuiltTool` starts it from there as a process. `ALCops.Mcp.LoadProbe` is the startup hook that reports what that process loads.
+
 ## Another BC DevTools version
 
 ```sh
@@ -10,7 +12,7 @@ dotnet test --configuration Release -p:BcDevToolsVersion=30.0.47.38153-beta
 
 Everything in this run is of that version: the DLLs that the tool and the tests are compiled against and run on, `alc` and almcp. The restore that is part of the command downloads the version from NuGet when the packages folder does not have it. Leave out `--no-build` and `--no-restore`: with `--no-build` the property does nothing, and the run uses the version of the last build. The next build without the property goes back to the floor.
 
-What it does not cover is what the CI version matrix tests: a build against the floor that runs on a newer version. An API that the newer version removed is a compile error here and a `MissingMethodException` there. To do what the matrix does, build without the property, copy the three DLLs of the other version over those in the test output, and name its folder (Git Bash, after `dotnet restore -p:BcDevToolsVersion=30.0.47.38153-beta`; stop if `cp` fails, because the tests would then run on the floor and can pass):
+What it does not cover is what the CI version matrix tests: a build against the floor that runs on a newer version. An API that the newer version removed is a compile error here and a `MissingMethodException` there. To do what the matrix does, build without the property, copy the three DLLs of the other version over those in the test output, where the engine and the tests both load them from, and name its folder (Git Bash, after `dotnet restore -p:BcDevToolsVersion=30.0.47.38153-beta`; stop if `cp` fails, because the tests would then run on the floor and can pass):
 
 ```sh
 dotnet build --configuration Release

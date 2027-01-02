@@ -1,4 +1,4 @@
-using ALCops.Mcp.Services;
+using ALCops.Engine.Services;
 using Microsoft.Dynamics.Nav.CodeAnalysis.Diagnostics;
 using Xunit;
 
@@ -69,13 +69,13 @@ public class RulesetFilterTests
     }
 
     [Theory]
-    [InlineData(RuleAction.Error, DiagnosticSeverity.Error)]
-    [InlineData(RuleAction.Warning, DiagnosticSeverity.Warning)]
-    [InlineData(RuleAction.Info, DiagnosticSeverity.Info)]
-    [InlineData(RuleAction.Hidden, DiagnosticSeverity.Hidden)]
-    public void IsSuppressed_NonDefaultAction_ReturnsSeverityOverride(RuleAction action, DiagnosticSeverity expected)
+    [InlineData(nameof(RuleAction.Error), DiagnosticSeverity.Error)]
+    [InlineData(nameof(RuleAction.Warning), DiagnosticSeverity.Warning)]
+    [InlineData(nameof(RuleAction.Info), DiagnosticSeverity.Info)]
+    [InlineData(nameof(RuleAction.Hidden), DiagnosticSeverity.Hidden)]
+    public void IsSuppressed_NonDefaultAction_ReturnsSeverityOverride(string action, DiagnosticSeverity expected)
     {
-        var ruleActions = new Dictionary<string, RuleAction> { ["LC0020"] = action };
+        var ruleActions = new Dictionary<string, RuleAction> { ["LC0020"] = Enum.Parse<RuleAction>(action) };
 
         var suppressed = RulesetFilter.IsSuppressed(ruleActions, "LC0020", out var severityOverride);
 
@@ -95,14 +95,14 @@ public class RulesetFilterTests
     }
 
     [Theory]
-    [InlineData(RuleAction.Error, DiagnosticSeverity.Error)]
-    [InlineData(RuleAction.Warning, DiagnosticSeverity.Warning)]
-    [InlineData(RuleAction.Info, DiagnosticSeverity.Info)]
-    [InlineData(RuleAction.Hidden, DiagnosticSeverity.Hidden)]
-    [InlineData(RuleAction.Default, DiagnosticSeverity.Warning)]
-    [InlineData(RuleAction.None, DiagnosticSeverity.Warning)]
-    public void MapToSeverity_MapsEachRuleAction(RuleAction action, DiagnosticSeverity expected)
+    [InlineData(nameof(RuleAction.Error), DiagnosticSeverity.Error)]
+    [InlineData(nameof(RuleAction.Warning), DiagnosticSeverity.Warning)]
+    [InlineData(nameof(RuleAction.Info), DiagnosticSeverity.Info)]
+    [InlineData(nameof(RuleAction.Hidden), DiagnosticSeverity.Hidden)]
+    [InlineData(nameof(RuleAction.Default), DiagnosticSeverity.Warning)]
+    [InlineData(nameof(RuleAction.None), DiagnosticSeverity.Warning)]
+    public void MapToSeverity_MapsEachRuleAction(string action, DiagnosticSeverity expected)
     {
-        Assert.Equal(expected, RulesetFilter.MapToSeverity(action, fallback: DiagnosticSeverity.Warning));
+        Assert.Equal(expected, RulesetFilter.MapToSeverity(Enum.Parse<RuleAction>(action), fallback: DiagnosticSeverity.Warning));
     }
 }

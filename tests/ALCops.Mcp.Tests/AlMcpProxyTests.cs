@@ -2,8 +2,8 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Reflection;
 using System.Text.Json;
+using ALCops.Engine.Services;
 using ALCops.Mcp.Proxy;
-using ALCops.Mcp.Services;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using ModelContextProtocol.Protocol;
@@ -197,8 +197,8 @@ public sealed class AlMcpFixture : IAsyncLifetime
     internal static readonly bool RequireAlMcp =
         Environment.GetEnvironmentVariable("ALCOPS_TESTS_REQUIRE_ALMCP") is "1" or "true";
 
-    public AlMcpProxy Proxy { get; private set; } = null!;
-    public CapturingLogger Logger { get; } = new();
+    internal AlMcpProxy Proxy { get; private set; } = null!;
+    internal CapturingLogger Logger { get; } = new();
     public string ProjectDir { get; private set; } = string.Empty;
 
     private static string? ResolveBcToolsPath()
@@ -254,7 +254,7 @@ public sealed class AlMcpFixture : IAsyncLifetime
     /// A proxy over a fresh copy of the MinimalProject fixture, not yet started. The lifecycle tests
     /// drive start/stop themselves, so they cannot share this fixture's already-running child.
     /// </summary>
-    public static AlMcpProxy CreateProxy(CapturingLogger logger, out string projectDir, string fixtureName = "MinimalProject")
+    internal static AlMcpProxy CreateProxy(CapturingLogger logger, out string projectDir, string fixtureName = "MinimalProject")
     {
         projectDir = TestAnalyzers.CopyFixtureWithAnalyzers(fixtureName, "alcops-proxy-test");
 
@@ -272,7 +272,7 @@ public sealed class AlMcpFixture : IAsyncLifetime
     /// A proxy over multiple project directories, not yet started. For tests that need diagnostics
     /// from more than one AL project in the same almcp workspace.
     /// </summary>
-    public static AlMcpProxy CreateProxy(CapturingLogger logger, IReadOnlyList<string> projectDirs)
+    internal static AlMcpProxy CreateProxy(CapturingLogger logger, IReadOnlyList<string> projectDirs)
     {
         var (analyzerResolver, loader) = TestAnalyzers.CreateAnalyzerResolver(Locator!);
         var resolver = new WorkspaceStartupResolver(
@@ -343,9 +343,9 @@ internal static class AlMcpProxyExtensions
 /// Records formatted log lines so a test can assert the reconnect path was taken. Ten lines beats
 /// taking a dependency on Microsoft.Extensions.Logging.Testing for one assertion.
 /// </summary>
-public sealed class CapturingLogger : CapturingLogger<AlMcpProxy>;
+internal sealed class CapturingLogger : CapturingLogger<AlMcpProxy>;
 
-public class CapturingLogger<T> : ILogger<T>
+internal class CapturingLogger<T> : ILogger<T>
 {
     public ConcurrentQueue<string> Lines { get; } = new();
 

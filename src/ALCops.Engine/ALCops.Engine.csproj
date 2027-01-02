@@ -1,0 +1,55 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <!-- The engine that every front-end shares (D2): no MCP and no command-line dependency. EngineBoundaryTests checks
+         the references of the built assembly. Not published as a library: its types are internal (D23). -->
+    <PropertyGroup>
+        <TargetFramework>net10.0</TargetFramework>
+        <IsPackable>false</IsPackable>
+
+        <!-- BC DevTools compile floor. Deliberately the lowest supported stable release: the engine
+             is compiled against the oldest SDK it must support and runs against whatever newer SDK
+             the user has installed. CI overrides these to run its version matrix. -->
+        <BcDevToolsVersion Condition="'$(BcDevToolsVersion)'==''">18.0.41.39415</BcDevToolsVersion>
+        <BcToolsTfm Condition="'$(BcToolsTfm)'==''">net10.0</BcToolsTfm>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <InternalsVisibleTo Include="ALCops" />
+        <InternalsVisibleTo Include="ALCops.Mcp.Tests" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <!-- IHostedService and ILogger; the host itself is the executable's. -->
+        <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" />
+        <PackageReference Include="System.Composition.AttributedModel" />
+    </ItemGroup>
+
+    <!-- BC DevTools: restored into the global packages folder but never referenced as a package.
+         The package is DotnetTool+Template only (no `Dependency` package type, no lib/ folder), so
+         NuGet rejects a PackageReference to it; PackageDownload sidesteps that and gives us a
+         stable path to hint at. Exact-version bracket syntax is required by PackageDownload. -->
+    <ItemGroup>
+        <PackageDownload Include="Microsoft.Dynamics.BusinessCentral.Development.Tools" Version="[$(BcDevToolsVersion)]" />
+    </ItemGroup>
+
+    <!-- Compile-time only. Private=false keeps Microsoft's proprietary DLLs out of our build output
+         and therefore out of the published package — this is the redistribution guard. At runtime
+         BcToolsLocator finds them in the user's own toolchain and registers an assembly resolver. -->
+    <PropertyGroup>
+        <BcToolsPath>$(NuGetPackageRoot)microsoft.dynamics.businesscentral.development.tools/$(BcDevToolsVersion)/tools/$(BcToolsTfm)/any/</BcToolsPath>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <Reference Include="Microsoft.Dynamics.Nav.CodeAnalysis">
+            <HintPath>$(BcToolsPath)Microsoft.Dynamics.Nav.CodeAnalysis.dll</HintPath>
+            <Private>false</Private>
+        </Reference>
+        <Reference Include="Microsoft.Dynamics.Nav.CodeAnalysis.Workspaces">
+            <HintPath>$(BcToolsPath)Microsoft.Dynamics.Nav.CodeAnalysis.Workspaces.dll</HintPath>
+            <Private>false</Private>
+        </Reference>
+        <Reference Include="Microsoft.Dynamics.Nav.Analyzers.Common">
+            <HintPath>$(BcToolsPath)Microsoft.Dynamics.Nav.Analyzers.Common.dll</HintPath>
+            <Private>false</Private>
+        </Reference>
+    </ItemGroup>
+</Project>

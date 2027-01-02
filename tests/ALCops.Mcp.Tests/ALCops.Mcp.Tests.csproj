@@ -24,7 +24,8 @@
     </ItemGroup>
 
     <ItemGroup>
-        <ProjectReference Include="../../src/ALCops.Mcp/ALCops.Mcp.csproj" />
+        <ProjectReference Include="../../src/ALCops.Engine/ALCops.Engine.csproj" />
+        <ProjectReference Include="../../src/ALCops/ALCops.csproj" />
         <!-- Not a reference of the tests: OwnAssembliesTests loads it into the built tool. -->
         <ProjectReference Include="../ALCops.Mcp.LoadProbe/ALCops.Mcp.LoadProbe.csproj" ReferenceOutputAssembly="false" OutputItemType="LoadProbeAssembly" />
     </ItemGroup>
@@ -37,7 +38,7 @@
         <BcToolsPath>$(NuGetPackageRoot)microsoft.dynamics.businesscentral.development.tools/$(BcDevToolsVersion)/tools/$(BcToolsTfm)/any/</BcToolsPath>
     </PropertyGroup>
 
-    <!-- Unlike src, tests need the BC DevTools DLLs *in the output directory*: the CI compatibility
+    <!-- Unlike the engine, tests need the BC DevTools DLLs *in the output directory*: the CI compatibility
          matrix hot-swaps these three files in the prebuilt test binary to run the same tests against
          every supported SDK version. Private=true is what puts them there. -->
     <ItemGroup>
@@ -86,10 +87,10 @@
     <!-- BuiltTool runs the tool as it is built, without the Nav DLLs that this output folder has. The copy
          travels with the test build, because the CI version matrix has no sources. Copied from scratch, so a DLL the
          tool no longer ships does not stay behind; publish/ is what an earlier `dotnet pack` left. With one output folder
-         for both projects (`dotnet build -o`) there is no folder with only the tool, so nothing is copied and the test
+         for every project (`dotnet build -o`) there is no folder with only the tool, so nothing is copied and the test
          fails, saying that the copy is missing. -->
     <Target Name="CopyBuiltTool" AfterTargets="CopyFilesToOutputDirectory">
-        <MSBuild Projects="../../src/ALCops.Mcp/ALCops.Mcp.csproj" Targets="GetTargetPath">
+        <MSBuild Projects="../../src/ALCops/ALCops.csproj" Targets="GetTargetPath">
             <Output TaskParameter="TargetOutputs" ItemName="BuiltTool" />
         </MSBuild>
         <PropertyGroup>

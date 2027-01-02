@@ -1,6 +1,6 @@
 using System.Text;
-using ALCops.Mcp.Models;
-using ALCops.Mcp.Services;
+using ALCops.Engine.Models;
+using ALCops.Engine.Services;
 using Xunit;
 
 namespace ALCops.Mcp.Tests;

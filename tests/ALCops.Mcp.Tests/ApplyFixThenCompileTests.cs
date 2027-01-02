@@ -1,6 +1,6 @@
 using System.Text.Json;
+using ALCops.Engine.Services;
 using ALCops.Mcp.Proxy;
-using ALCops.Mcp.Services;
 using ALCops.Mcp.Tools;
 using ModelContextProtocol.Protocol;
 using Xunit;
@@ -207,8 +207,8 @@ public sealed class ApplyFixAlMcpFixture : IAsyncLifetime
 {
     public const string CollectionName = "almcp-applyfix";
 
-    public AlMcpProxy Proxy { get; private set; } = null!;
-    public CapturingLogger Logger { get; } = new();
+    internal AlMcpProxy Proxy { get; private set; } = null!;
+    internal CapturingLogger Logger { get; } = new();
     public string ProjectDir { get; private set; } = string.Empty;
 
     public static bool IsAvailable => AlMcpFixture.IsAvailable;

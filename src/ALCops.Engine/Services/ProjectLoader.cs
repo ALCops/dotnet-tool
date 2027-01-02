@@ -1,0 +1,221 @@
+using System.Collections.Immutable;
+using System.Text.Json;
+using Microsoft.Dynamics.Nav.CodeAnalysis.Diagnostics;
+using Microsoft.Dynamics.Nav.CodeAnalysis.Text;
+using Microsoft.Dynamics.Nav.CodeAnalysis.Workspaces;
+
+namespace ALCops.Engine.Services;
+
+internal sealed class ProjectLoader
+{
+    /// <summary>The compiler accepts both, comments with a warning.</summary>
+    private static readonly JsonDocumentOptions AppJsonOptions = new()
+    {
+        CommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true
+    };
+
+    internal static string[] EnumerateAlFiles(string projectPath) =>
+        Directory.GetFiles(projectPath, "*.al", SearchOption.AllDirectories)
+            .Where(f => !f.Contains(".alpackages"))
+            .Select(Path.GetFullPath)
+            .ToArray();
+
+    internal const string TempFilePattern = "*" + GuardedFileWriter.TempSuffix;
+
+    /// <summary>
+    /// Deletes temp files a crashed <see cref="GuardedFileWriter"/> commit left behind under the
+    /// project (outside <c>.alpackages</c>); never deletes anything else. Files younger than
+    /// <paramref name="minAge"/> are kept because a concurrent write may be between creating its
+    /// temp file and moving it over the target.
+    /// </summary>
+    /// <returns>The number of files removed.</returns>
+    internal static int SweepTempFiles(string projectPath, TimeSpan minAge)
+    {
+        string[] candidates;
+        try
+        {
+            candidates = Directory.GetFiles(projectPath, TempFilePattern, SearchOption.AllDirectories);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine($"Warning: could not scan {projectPath} for stray temp files ({ex.GetType().Name}: {ex.Message}).");
+            return 0;
+        }
+
+        var cutoff = DateTime.UtcNow - minAge;
+        var removed = 0;
+
+        foreach (var file in candidates.Where(f => !f.Contains(".alpackages")))
+        {
+            try
+            {
+                if (!file.EndsWith(GuardedFileWriter.TempSuffix, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                if (minAge > TimeSpan.Zero && File.GetLastWriteTimeUtc(file) > cutoff)
+                    continue;
+
+                File.Delete(file);
+                removed++;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Console.Error.WriteLine($"Warning: could not remove stray temp file {file} ({ex.GetType().Name}: {ex.Message}).");
+            }
+        }
+
+        if (removed > 0)
+            Console.Error.WriteLine($"Removed {removed} stray *{GuardedFileWriter.TempSuffix} file(s) under {projectPath}.");
+
+        return removed;
+    }
+
+    internal static DocumentInfo CreateDocumentInfo(ProjectId projectId, string normalizedPath, string content)
+    {
+        var docId = DocumentId.CreateNewId(projectId, Path.GetFileName(normalizedPath));
+        var sourceText = SourceText.From(content);
+        var loader = TextLoader.From(TextAndVersion.Create(sourceText, VersionStamp.Create(), normalizedPath));
+        return DocumentInfo.Create(docId, Path.GetFileName(normalizedPath), loader: loader, filePath: normalizedPath);
+    }
+
+    /// <summary>
+    /// Reads an AL project from disk and adds it to <paramref name="workspace"/> as its app.json
+    /// declares it: references, compiler and parse options, InternalsVisibleTo. The session it returns
+    /// does not own the workspace.
+    /// </summary>
+#pragma warning disable CA1822 // Not static: the loader is a service that the session manager is given.
+    internal async Task<ProjectSession> LoadProjectAsync(
+        AlProjectWorkspace workspace, string projectPath, CancellationToken ct = default)
+#pragma warning restore CA1822
+    {
+        projectPath = ProjectScope.Normalize(projectPath);
+
+        var appJsonPath = Path.Combine(projectPath, "app.json");
+        if (!File.Exists(appJsonPath))
+            throw new FileNotFoundException($"No app.json found at {appJsonPath}");
+
+        SweepTempFiles(projectPath, TimeSpan.Zero);
+
+        var inputs = await ProjectInputs.ReadAsync(projectPath, previous: null, ct);
+        var alFiles = EnumerateAlFiles(projectPath);
+
+        if (alFiles.Length == 0)
+            throw new InvalidOperationException($"No .al files found in {projectPath}");
+
+        var (projectInfo, warnings) = await DescribeProjectAsync(workspace, projectPath, inputs, ct);
+        Log(warnings);
+
+        var documents = ImmutableDictionary.CreateBuilder<string, TrackedDocument>(ProjectScope.PathComparer);
+        var documentInfos = new List<DocumentInfo>();
+
+        foreach (var alFile in alFiles)
+        {
+            var normalizedPath = Path.GetFullPath(alFile);
+
+            // Stamp BEFORE reading so a write landing between stamp and read is seen as newer on the next refresh.
+            var stamp = FileStamp.Of(new FileInfo(normalizedPath));
+            var content = await File.ReadAllTextAsync(alFile, ct);
+
+            var docInfo = CreateDocumentInfo(projectInfo.Id, normalizedPath, content);
+            documentInfos.Add(docInfo);
+            documents[normalizedPath] = new TrackedDocument(docInfo.Id, stamp);
+        }
+
+        workspace.AddProject(projectInfo.WithDocuments(documentInfos));
+
+        return new ProjectSession(workspace, projectInfo.Id, projectPath, inputs, documents.ToImmutable());
+    }
+
+    /// <summary>
+    /// Reloads the project of <paramref name="session"/> in its workspace when its app.json, package cache or config
+    /// has changed since it was loaded. The .al files are not read: they have a refresh of their own. When it fails, the
+    /// project stays as it was and the next call tries again. One at a time: the caller has the load gate.
+    /// </summary>
+    /// <returns>Whether the project was reloaded.</returns>
+#pragma warning disable CA1822 // Not static, like LoadProjectAsync.
+    internal async Task<bool> ReloadIfChangedAsync(ProjectSession session, CancellationToken ct)
+#pragma warning restore CA1822
+    {
+        var inputs = await ProjectInputs.ReadAsync(session.ProjectPath, session.Inputs, ct);
+        var changes = inputs.ChangesSince(session.Inputs);
+        if (changes.Count > 0)
+        {
+            inputs.ThrowIfBrokenSince(session.Inputs);
+            var (projectInfo, warnings) = await DescribeProjectAsync(session.Workspace, session.ProjectPath, inputs, ct);
+            await session.Workspace.ReloadProjectAsync(
+                session.ProjectId, projectInfo, inputs.PackagesChangedSince(session.Inputs), ct);
+
+            // Not before: a reload that is refused is tried again by every call.
+            Log(warnings);
+            Console.Error.WriteLine($"Reloaded {session.ProjectPath}: changed {string.Join(", ", changes)}.");
+        }
+
+        session.Inputs = inputs;
+        return changes.Count > 0;
+    }
+
+    /// <summary>
+    /// The project as app.json and the config declare it, without documents and without adding it, and what is wrong with
+    /// those, for the log.
+    /// </summary>
+    private static async Task<(ProjectInfo Project, IReadOnlyList<string> Warnings)> DescribeProjectAsync(
+        AlProjectWorkspace workspace, string projectPath, ProjectInputs inputs, CancellationToken ct)
+    {
+        var appJsonPath = Path.Combine(projectPath, "app.json");
+        var appJson = await ReadAppJsonAsync(appJsonPath, ct);
+        var warnings = new List<string>();
+
+        if (inputs.SettingsProblem is { } problem)
+        {
+            warnings.Add(
+                $"Failed to read al.packageCachePath and al.assemblyProbingPaths from " +
+                $"{ProjectAnalyzerResolver.GetVsCodeSettingsPath(projectPath)}: {problem}");
+        }
+
+        var packageCachePaths = inputs.PackageCachePaths.Where(Directory.Exists).ToList();
+        if (packageCachePaths.Count == 0)
+        {
+            // Not fatal — syntax-level cops still run — but symbol-dependent diagnostics will be
+            // missing and this is the first place to look when get_fixes finds nothing.
+            warnings.Add(
+                $"No package cache found for {projectPath} (looked in: {string.Join("; ", inputs.PackageCachePaths)}). " +
+                "Compilation will lack symbols; run al_downloadsymbols or check al.packageCachePath.");
+        }
+
+        var diagnostics = new List<Diagnostic>();
+        var projectInfo = workspace.CreateProject(
+            projectPath, appJson, inputs.Props, packageCachePaths, inputs.AssemblyProbingPaths, diagnostics);
+
+        warnings.AddRange(diagnostics
+            .Where(d => d.Severity >= DiagnosticSeverity.Warning)
+            .Select(d => $"{appJsonPath}: {d.Id}: {d.GetMessage()}"));
+
+        return (projectInfo, warnings);
+    }
+
+    private static void Log(IReadOnlyList<string> warnings)
+    {
+        foreach (var warning in warnings)
+            Console.Error.WriteLine($"Warning: {warning}");
+    }
+
+    /// <summary>
+    /// The text of app.json. Fails when it is not complete JSON: the compiler's own reader never returns
+    /// from a text that ends too early, such as a file that is being saved. So the compiler must get this
+    /// text and not read the file again.
+    /// </summary>
+    internal static async Task<string> ReadAppJsonAsync(string appJsonPath, CancellationToken ct)
+    {
+        var text = await File.ReadAllTextAsync(appJsonPath, ct);
+        try
+        {
+            using var _ = JsonDocument.Parse(text, AppJsonOptions);
+            return text;
+        }
+        catch (JsonException ex)
+        {
+            throw new JsonException($"{appJsonPath} is not valid JSON: {ex.Message}", ex);
+        }
+    }
+}

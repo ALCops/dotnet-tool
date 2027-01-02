@@ -1,7 +1,7 @@
 using System.Text.Json;
-using ALCops.Mcp.Models;
-using ALCops.Mcp.Services;
-using ALCops.Mcp.Services.Operations;
+using ALCops.Engine.Models;
+using ALCops.Engine.Services;
+using ALCops.Engine.Services.Operations;
 using ALCops.Mcp.Tools;
 using Microsoft.Dynamics.Nav.CodeAnalysis.CodeFixes;
 using Xunit;

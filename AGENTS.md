@@ -35,7 +35,7 @@ dotnet build --configuration Release
 dotnet test --configuration Release
 
 # Pack as .NET global tool
-dotnet pack src/ALCops.Mcp/ALCops.Mcp.csproj --configuration Release --output ./artifacts
+dotnet pack src/ALCops/ALCops.csproj --configuration Release --output ./artifacts
 ```
 
 ### Quality gates
@@ -50,13 +50,13 @@ Every warning is a build error: compiler, .NET analyzers (`latest-recommended`),
 
 ### BC DevTools dependency
 
-The project compiles against proprietary Microsoft BC Development Tools DLLs (`Microsoft.Dynamics.Nav.CodeAnalysis`, `.Workspaces`, `.Analyzers.Common`).
+The engine compiles against proprietary Microsoft BC Development Tools DLLs (`Microsoft.Dynamics.Nav.CodeAnalysis`, `.Workspaces`, `.Analyzers.Common`).
 
-A plain `PackageReference` is impossible: as of 17.0 the `Microsoft.Dynamics.BusinessCentral.Development.Tools` package is `DotnetTool` + `Template` only, with all payload under `tools/<tfm>/any/`, and NuGet rejects referencing a `DotnetTool` package. Instead both csproj files declare a `<PackageDownload>` on a pinned version — which restores the nupkg into the global packages folder without referencing it — and point three `<Reference>` items at `$(NuGetPackageRoot)…/tools/$(BcToolsTfm)/any/`.
+A plain `PackageReference` is impossible: as of 17.0 the `Microsoft.Dynamics.BusinessCentral.Development.Tools` package is `DotnetTool` + `Template` only, with all payload under `tools/<tfm>/any/`, and NuGet rejects referencing a `DotnetTool` package. Instead `src/ALCops.Engine/ALCops.Engine.csproj` and the test project declare a `<PackageDownload>` on a pinned version — which restores the nupkg into the global packages folder without referencing it — and point three `<Reference>` items at `$(NuGetPackageRoot)…/tools/$(BcToolsTfm)/any/`.
 
 - `$(BcDevToolsVersion)` — the compile floor, deliberately the *lowest* supported stable release. Compiling against the oldest SDK and running against newer ones is what makes forward compatibility hold; CI overrides this property to run its version matrix.
 - `$(BcToolsTfm)` — `net10.0` by default, matching our own TFM (18.x ships both `net8.0` and `net10.0` payloads; the 17.x line shipped net8.0 only).
-- `src` sets `<Private>false</Private>`, so the proprietary DLLs never enter the build output and therefore never enter the published package. This is the redistribution guard.
+- The engine sets `<Private>false</Private>`, so the proprietary DLLs never enter the build output, neither its own nor that of the executable, and therefore never enter the published package. This is the redistribution guard. The executable, `src/ALCops`, has no reference to them at all.
 - `tests` sets `<Private>true</Private>` on purpose: the CI compatibility matrix hot-swaps those three DLLs in the prebuilt test binary to run the same tests against every supported SDK version.
 
 At runtime `BcToolsLocator` finds the DLLs in the user's own toolchain. The DevTools themselves are never downloaded at runtime; only ALCops' own analyzers are provisioned from NuGet (see below).
@@ -73,6 +73,15 @@ An MCP (Model Context Protocol) server packaged as a .NET 10 global tool (`alcop
 
 It is deliberately **thin**: Microsoft's `almcp` already compiles, runs diagnostics, resolves symbols, publishes, runs tests and handles translations, so all of that is proxied. What `almcp` has no capability for at all — code fixes (its LSP mode advertises `CodeActionProvider = false`) and rule enumeration — is what this server implements natively. Adding anything here that `almcp` already does is a regression of that design.
 
+### The two projects
+
+- **`src/ALCops.Engine`** (`ALCops.Engine.dll`, a class library): everything that does not know who asks. It has the BC DevTools references and no MCP or command-line dependency (D2).
+- **`src/ALCops`** (`ALCops.dll`, the executable): the host, today only the MCP server. It translates between the protocol and the engine, references the MCP SDK, and is the project that is packed. The package and the command are still `ALCops.Mcp` and `alcops-mcp`; WP10 renames them.
+
+Every type in both is `internal`: the C# API is not a contract (D23). The engine has `InternalsVisibleTo` for `ALCops` and `ALCops.Mcp.Tests`, the host for the tests. `tests/.../Architecture/EngineBoundaryTests.cs` enforces both rules on the built engine assembly: no reference to `ModelContextProtocol*` or `System.CommandLine*`, and no public type. Because the services are internal, CA1822 looks at private members only (`.editorconfig`).
+
+A package that the engine references has the version that the MCP SDK brings in, if it brings it in (`Microsoft.Extensions.Hosting.Abstractions`), so the engine is compiled against what the package ships.
+
 ### Startup sequence (order matters)
 
 1. `Program.cs` calls `BcToolsLocator.ResolveAndRegister()` to find the tools directory and register an `AssemblyLoadContext` resolver. This **must** happen before any BC types are JIT-compiled — the DLLs are not in the output directory, so nothing can resolve them before this runs.
@@ -81,11 +90,17 @@ It is deliberately **thin**: Microsoft's `almcp` already compiles, runs diagnost
 
 ### Key layers
 
-- **`McpHost`**, in the root next to `Program` (namespace `ALCops.Mcp`): registers the services and the tools, and runs the MCP server.
+In the executable, `src/ALCops`:
+
+- **`McpHost`**, in the root next to `Program` and `StandardOutputGuard` (namespace `ALCops.Mcp`): registers the services and the tools, and runs the MCP server.
 - **Tools/** — MCP tool endpoints, annotated `[McpServerToolType]` / `[McpServerTool]`, registered by `McpHost.ConfigureServices`'s own loop (`McpServerTool.Create(method, null, new McpServerToolCreateOptions { Services = sp, SchemaCreateOptions = NativeToolSchemaOptions })`), not `WithToolsFromAssembly()`, which has no way to pass schema options. `Services = sp` is what keeps DI parameters out of the input schema. `McpHost.NativeToolMethods` orders the methods by tool name, because the SDK lists tools in registration order; a tool without an explicit `Name` is refused. Titles and pinned description sentences live in `ToolDescriptions`. Five native tools: `list_rules`, `get_fixes`, `apply_fix`, `apply_fix_all`, `analyze`. The proxied `al_*` tools are served by the dynamic list/call handlers in `McpHost`, not by classes here.
   - `ToolResults` / `ToolErrors` — static helpers in `Tools/`, not registered: they turn what an operation returns into a `CallToolResult`. `ToolResults.From` takes the `OperationResult` and answers with `ToolResults.Ok` (the serialized result model) or `ToolErrors.From` (the serialized `ToolError`, with `IsError`); `ToolErrors.From` is the only place an error becomes an MCP result (see Tool patterns).
 - **Proxy/** (namespace `ALCops.Mcp.Proxy`) — the MCP client of the almcp child, part of the host until WP08 removes it: `AlMcpProxy` and `AlMcpProxyStartup`, `ProxyOptions` (the flags of the server and those it passes on to almcp) and `CompileResultReader` (takes the JSON out of the `CallToolResult` of `al_compile`; `CompileDiagnosticsParser` in `Services/` parses it).
   - `AlMcpProxy` — child process lifecycle plus generic tool forwarding over a single long-lived MCP client. almcp evicts idle sessions, and `ForwardAsync` recovers in two ways: a client that already noticed (its background GET stream got the 404 and closed it, `Completion` is completed) is replaced before the call is sent, and a call that gets the 404 itself is retried once on a fresh session. A call that is in flight when the client closes is cancelled and not retried, because it may have reached almcp. `ForwardAsync` is a passthrough with **no per-tool argument rewriting**; configuration is conveyed at launch instead. A failed call drops the client, which cancels the other calls in flight on it, except after a JSON-RPC error (`McpProtocolException`): that is an answer, so the session works (`IsSessionDead`). Replacing the client, or dropping it after a failed call, waits at most `ShutdownGracePeriod` for the old session to end, and stops waiting on the caller's token. Shutdown is bounded: ending the session and waiting for the killed child each take at most `ShutdownGracePeriod` (5 s) and end early on the host's token, with a logged warning instead of an exception. Waiting for the child includes waiting for the end of its redirected output, which a process it left behind can keep open. The launch (token check, `Process.Start`, assignment) and the stop's read of the child share a lock, so a stop that gave up waiting for the start either finds the child and kills it, or keeps it from being launched. Test cleanup disposes a proxy through `DisposeBoundedAsync`; a test of the shutdown itself bounds its own call.
+
+In the engine, `src/ALCops.Engine`:
+
+- **`JsonDefaults`** (`JsonContext.cs`, namespace `ALCops.Engine`): the serializer options that the engine and the tools share.
 - **Services/**, singletons registered in `McpHost` unless noted:
   - `BcToolsLocator` — the single runtime lookup. Finds the one directory holding both `Microsoft.Dynamics.Nav.*.dll` and `almcp` (they ship side by side). Probe order: `--devtools-path` → `BCDEVELOPMENTTOOLSPATH` → dotnet tool store → hard error naming every probe and the install command. A relative flag or environment value is made absolute before it is probed (`AssemblyLoadContext.LoadFromAssemblyPath` throws for a relative path). The AL VS Code extension is no longer probed; the dotnet tool store is the primary channel on every OS. No auto-install by design. `AlMcpLaunch` describes how to start the child: native `almcp.exe` on Windows, `dotnet almcp.dll` on Linux/macOS (the nupkg ships no extension-less launcher).
   - `WorkspaceStartupResolver` — discovers AL projects (mirrors `almcp`'s own `DiscoverProjectPaths`: downward scan for `app.json`, depth 4, standard exclusions) and composes the child `almcp`'s `--projects` / `--codeanalyzers` / `--rulesetpath` / `--packagecachepath` / `--assemblyprobingpaths` args. `almcp` in MCP mode never reads `.vscode/settings.json` and has no per-call analyzer, ruleset, package-cache or probing-path parameter, so this bridge at launch is the only thing keeping `al_compile` and our fix tools in agreement (`ProjectLoader` reads the same `al.packageCachePath` and `al.assemblyProbingPaths` for the in-process compilation). Relative paths are passed as written, because `almcp` resolves them per project.
@@ -104,10 +119,8 @@ It is deliberately **thin**: Microsoft's `almcp` already compiles, runs diagnost
   - `UnifiedDiff` — static helper, not registered: hunks only (no `---`/`+++` header), 3 context lines, Myers O(ND) with an edit-distance cap of 2,000 above which the trimmed middle is one replacement hunk, 200 KB (200 × 1024 characters) per-file cap with `truncated`; hunks stop being built once past the cap, the cut never separates a line from its `\ No newline at end of file` marker, and a cut hunk keeps its original header. Lines are compared without terminators, so a line-ending-only change is listed with an empty `diff`. The one place a diff is built (`UnifiedDiff.Report` → `FileChangeReport`).
   - `ProjectScope` — static helper, not registered. `Resolve` validates `projectPath` against the startup projects for `analyze` and `list_rules`; `RequireProjectFolder` checks that the fix tools got a folder that exists and holds `app.json`. A failure is an `Invalid` error.
   - `GuardedFileWriter` — atomic, encoding-preserving `.al` writes; the only code that writes `.al` files. Used by `apply_fix` (`WriteIfUnchangedAsync` for one file, `WriteAllIfUnchangedAsync(allOrNothing: true)` for a fix that edits several) and `apply_fix_all` (`WriteAllIfUnchangedAsync`, with `allOrNothing: true` when a change is a side edit). Its internal `Action<string,string>` constructor is a test seam for injecting move failures.
-  - **Operations/** (namespace `ALCops.Mcp.Services.Operations`), static classes, not registered: what a host can ask the engine, one per tool (`ListRulesOperation`, `GetFixesOperation`, `ApplyFixOperation`, `ApplyFixAllOperation`). `RunAsync` takes the services and the arguments of the tool and returns an `OperationResult<T>`: the result model or a `ToolError`, never both (D2). The validation, the order of the steps and every error text are here, so that the command line (WP10) answers the same. `analyze` is not one yet, because it calls almcp through the MCP SDK; WP07 (#18) makes it one.
+  - **Operations/** (namespace `ALCops.Engine.Services.Operations`), static classes, not registered: what a host can ask the engine, one per tool (`ListRulesOperation`, `GetFixesOperation`, `ApplyFixOperation`, `ApplyFixAllOperation`). `RunAsync` takes the services and the arguments of the tool and returns an `OperationResult<T>`: the result model or a `ToolError`, never both (D2). The validation, the order of the steps and every error text are here, so that the command line (WP10) answers the same. `analyze` is not one yet, because it calls almcp through the MCP SDK; WP07 (#18) makes it one.
 - **Models/** — record types for tool return values, among them the result model of every operation and the `ToolError` envelope with its factory methods, serialized with `JsonDefaults.Options` (camelCase, not indented).
-
-`Services/` (with `Services/Operations/`) and `Models/` are the future engine: no type in them may reference the MCP SDK or System.CommandLine, method bodies included. `tests/.../Architecture/EngineBoundaryTests.cs` enforces it; its list of known violations is empty and stays empty. The host is the rest: `Program`, `McpHost`, `StandardOutputGuard`, `Tools/` and `Proxy/`. `JsonDefaults` (`JsonContext.cs`, root namespace) is used by the engine and the tools, so it moves with the engine in the project split (#168).
 
 ### Analyzers are never bundled; ALCops' own analyzers are provisioned at runtime
 
@@ -148,7 +161,7 @@ When passing analyzers to the child `almcp`, their dependencies must travel with
 ## Conventions
 
 - **Target framework**: .NET 10, C# latest, nullable enabled, implicit usings.
-- **Namespaces**: `ALCops.Mcp` (`Program`, `McpHost`), `ALCops.Mcp.Tools`, `ALCops.Mcp.Proxy`, `ALCops.Mcp.Services`, `ALCops.Mcp.Models`. File-scoped namespaces throughout.
+- **Namespaces**: the engine has `ALCops.Engine`, `ALCops.Engine.Services`, `ALCops.Engine.Services.Operations` and `ALCops.Engine.Models`; the executable has `ALCops.Mcp`, `ALCops.Mcp.Tools` and `ALCops.Mcp.Proxy`, because everything in it is the MCP server until WP10 adds the command line next to it. File-scoped namespaces throughout.
 - **JSON serialization**: Use `JsonDefaults.Options` (camelCase) for tool responses. Use `JsonDocumentOptions` with `CommentHandling.Skip` and `AllowTrailingCommas` when parsing user-facing JSON files (settings.json, rulesets).
 - **File paths**: compare and key on full paths with `ProjectScope.PathComparer` (or `PathComparison`), never with `OrdinalIgnoreCase`: two paths that differ only in case are two files on Linux. Tests of this use `CaseSensitivityFact(caseSensitive: true)`, which runs on the Ubuntu legs only. A sort by path may ignore case, if it breaks ties with `Ordinal`.
 - **Logging**: All diagnostic output goes to stderr. Stdout is reserved for the MCP JSON-RPC protocol, so `Program.cs` redirects `Console.Out` to stderr at startup (`StandardOutputGuard`, each line prefixed with `stdout> `, written to its own stderr stream because going through `Console.Error` can deadlock on Linux and macOS): the BC compiler prints there, and the SDK's transport writes to the raw stream. Startup logs which tools directory won, which `settings.json` was read, and every resolved analyzer and ruleset path — a silently wrong working-directory guess is the failure mode this exists to make visible. A refresh that changed the workspace logs one line with counts; a skipped or rolled-back write logs a `Warning:` line per file; a temp-file sweep that removed anything logs one line with the count.

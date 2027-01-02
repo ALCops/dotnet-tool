@@ -77,8 +77,9 @@ dotnet_diagnostic.CA1305.severity = none
 dotnet_diagnostic.CA1848.severity = none
 dotnet_diagnostic.CA1873.severity = none
 # The public methods of the injected services are instance methods by design (callers get the service from the
-# container), so CA1822 (mark members as static) only looks at what is not public.
-dotnet_code_quality.CA1822.api_surface = private, internal
+# container). The services are internal (D23), and the rule counts a public method of an internal type as internal,
+# so CA1822 (mark members as static) only looks at private members.
+dotnet_code_quality.CA1822.api_surface = private
 
 # --- Roslynator (RCS*) -----------------------------------------------------
 dotnet_diagnostic.RCS1123.severity = suggestion  # add parentheses when necessary: opinionated
