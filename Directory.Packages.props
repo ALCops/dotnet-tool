@@ -17,7 +17,9 @@
         <!-- Hosting stays on the line of our target framework. 11.x brings System.Text.Json, System.Text.Encodings.Web and
              System.IO.Pipelines 11 into the package, and the BC compiler, built against System.Text.Json 10, would run on those. See #107. -->
         <PackageVersion Include="Microsoft.Extensions.Hosting" Version="10.0.16" />
-        <PackageVersion Include="Microsoft.Extensions.Hosting.Abstractions" Version="10.0.16" />
+        <!-- The engine's own reference. At the version that ModelContextProtocol brings in, so the engine is compiled against
+             what the package ships. -->
+        <PackageVersion Include="Microsoft.Extensions.Hosting.Abstractions" Version="11.0.1" />
         <PackageVersion Include="ModelContextProtocol" Version="2.5.0" />
         <PackageVersion Include="System.Composition.AttributedModel" Version="8.0.0" />
     </ItemGroup>

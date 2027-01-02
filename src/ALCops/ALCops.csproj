@@ -9,8 +9,10 @@
         <!-- Dotnet tool packaging. The package and the command are ALCops.Mcp and alcops-mcp until WP10. -->
         <PackAsTool>true</PackAsTool>
         <ToolCommandName>alcops-mcp</ToolCommandName>
-        <!-- The XML doc file exists for IDE0005 only (Directory.Build.props); keep it out of the package. -->
+        <!-- The XML doc files, the engine's included, exist for IDE0005 only (Directory.Build.props); keep them out of the
+             package. -->
         <PublishDocumentationFile>false</PublishDocumentationFile>
+        <PublishReferencesDocumentationFiles>false</PublishReferencesDocumentationFiles>
         <PackageId>ALCops.Mcp</PackageId>
         <Title>ALCops MCP Server</Title>
         <Description>MCP server providing AL code analysis tools for AI assistants.</Description>
