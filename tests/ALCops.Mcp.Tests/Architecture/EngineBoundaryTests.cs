@@ -1,4 +1,3 @@
-using ALCops.Mcp.Services;
 using Xunit;
 
 namespace ALCops.Mcp.Tests.Architecture;
@@ -19,8 +18,6 @@ public sealed class EngineBoundaryTests
     /// <summary>The violations that existed when this test was added, with the reason for each. Never add one.</summary>
     private static readonly Dictionary<string, string> KnownViolations = new()
     {
-        ["ALCops.Mcp.Services.McpHost"] =
-            "Is a host, only its namespace says Services. WP05 puts it in the host project.",
         ["ALCops.Mcp.Services.AlMcpProxy"] =
             "Is the MCP client of the almcp child process. WP05 leaves it with the host, WP08 removes it.",
         ["ALCops.Mcp.Services.CompileDiagnosticsParser"] =
