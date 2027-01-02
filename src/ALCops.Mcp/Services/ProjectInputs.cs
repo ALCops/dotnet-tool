@@ -207,7 +207,7 @@ internal sealed class ProjectInputs
     private static List<string> ToAbsolutePaths(string projectPath, IEnumerable<string> paths) =>
         paths
             .Select(p => Path.GetFullPath(p, projectPath))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Distinct(ProjectScope.PathComparer)
             .ToList();
 
     /// <summary>The files that the compiler looks at: every <c>.app</c> in the package caches, subfolders included.</summary>
