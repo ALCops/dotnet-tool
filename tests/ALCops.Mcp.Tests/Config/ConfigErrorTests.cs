@@ -103,7 +103,11 @@ public sealed class ConfigErrorTests : IDisposable
             var error = ErrorOfFile(option, json);
 
             Assert.StartsWith("it is not valid JSON: ", error.Message);
-            Assert.Equal("Correct the JSON. Comments and trailing commas are allowed.", error.Fix);
+            Assert.Equal(
+                option == "--config"
+                    ? "Correct the JSON, and keep each key once. Comments and trailing commas are allowed."
+                    : "Correct the JSON. Comments and trailing commas are allowed.",
+                error.Fix);
         }
 
         Assert.Equal("it is not a JSON object.", ErrorOfFile(option, "[]").Message);
@@ -217,9 +221,12 @@ public sealed class ConfigErrorTests : IDisposable
         Assert.Equal($"project './App/' is {_folder.Project}, which another key names already.", project.Message);
         Assert.Equal("Keep one key per project.", project.Fix);
 
-        Assert.StartsWith(
-            "it is not valid JSON: ",
-            ErrorOfFile("--config", """{ "version": 1, "projects": { "App": { "ruleSetPath": "a", "ruleSetPath": "b" } } }""").Message);
+        foreach (var projects in new[] { """{ "App": { "ruleSetPath": "a", "ruleSetPath": "b" } }""", """{ "App": {}, "App": {} }""" })
+        {
+            var error = ErrorOfFile("--config", $$"""{ "version": 1, "projects": {{projects}} }""");
+            Assert.StartsWith("it is not valid JSON: ", error.Message);
+            Assert.Equal("Correct the JSON, and keep each key once. Comments and trailing commas are allowed.", error.Fix);
+        }
     }
 
     /// <summary>No path can have one, and the path functions throw for it.</summary>
@@ -228,4 +235,23 @@ public sealed class ConfigErrorTests : IDisposable
     [InlineData("--config", """{ "version": 1, "projects": { "a\u0000": {} } }""", "a key of 'projects' has a null character.")]
     public void ANullCharacter_IsAnError(string option, string json, string message) =>
         Assert.Equal(message, ErrorOfFile(option, json).Message);
+
+    /// <summary>Half of a surrogate pair is valid JSON, but no text.</summary>
+    [Theory]
+    [InlineData("--settingspath", """{ "al.ruleSetPath": "\uD800" }""", "'al.ruleSetPath' is not valid text.")]
+    [InlineData("--settingspath", """{ "al.codeAnalyzers": ["a", "\uDC00"] }""", "'al.codeAnalyzers' is not valid text.")]
+    [InlineData("--workspacefile", """{ "folders": [{ "path": "\uD800" }] }""", "'path' in 'folders' is not valid text.")]
+    [InlineData("--settingspath", """{ "al.ruleSetPath\uD800": 1 }""", "a key is not valid text.")]
+    [InlineData("--config", """{ "version": 1, "projects": { "\uD800": {} } }""", "a key is not valid text.")]
+    [InlineData(
+        "--config",
+        """{ "version": 1, "projects": { "App": { "ruleSetPath": "\uD800" } } }""",
+        "'ruleSetPath' in project 'App' is not valid text.")]
+    public void HalfASurrogatePair_IsAnError(string option, string json, string message)
+    {
+        var error = ErrorOfFile(option, json);
+
+        Assert.Equal(message, error.Message);
+        Assert.Equal("Correct the \\u escape.", error.Fix);
+    }
 }

@@ -52,7 +52,7 @@ internal sealed class ConfigFileReader
     {
         var (reader, root) = Open(ConfigOptions.WorkspaceFileOption, path, "a .code-workspace file", VsCodeJson);
 
-        var settings = Find(root, "settings") is not { } inline ? new ConfigSettings()
+        var settings = reader.Find(root, "settings") is not { } inline ? new ConfigSettings()
             : inline.ValueKind == JsonValueKind.Object ? reader.ReadVsCodeSettings(inline, where: " in 'settings'")
             : throw reader.NotOfType("'settings'", "an object");
         return (reader.ReadFolders(root), settings);
@@ -113,7 +113,15 @@ internal sealed class ConfigFileReader
         catch (JsonException ex)
         {
             throw reader.Error(
-                $"it is not valid JSON: {ex.Message}", "Correct the JSON. Comments and trailing commas are allowed.");
+                $"it is not valid JSON: {ex.Message}",
+                jsonOptions.AllowDuplicateProperties
+                    ? "Correct the JSON. Comments and trailing commas are allowed."
+                    : "Correct the JSON, and keep each key once. Comments and trailing commas are allowed.");
+        }
+        catch (InvalidOperationException)
+        {
+            // Looking for a key that is there twice reads every key.
+            throw reader.NotText("a key");
         }
     }
 
@@ -236,7 +244,16 @@ internal sealed class ConfigFileReader
         if (value.ValueKind != JsonValueKind.String)
             throw NotOfType(name, type);
 
-        var text = value.GetString()!;
+        string text;
+        try
+        {
+            text = value.GetString()!;
+        }
+        catch (InvalidOperationException)
+        {
+            throw NotText(name);
+        }
+
         CheckNoNull(text, name);
         return text;
     }
@@ -248,10 +265,23 @@ internal sealed class ConfigFileReader
     }
 
     /// <summary>A property that is null counts as not there, as for VS Code.</summary>
-    private static JsonElement? Find(JsonElement element, string key) =>
-        element.TryGetProperty(key, out var value) && value.ValueKind != JsonValueKind.Null ? value : null;
+    private JsonElement? Find(JsonElement element, string key)
+    {
+        try
+        {
+            return element.TryGetProperty(key, out var value) && value.ValueKind != JsonValueKind.Null ? value : null;
+        }
+        catch (InvalidOperationException)
+        {
+            // Another key, which starts like this one and has an escape.
+            throw NotText("a key");
+        }
+    }
 
     private ConfigException NotOfType(string name, string type) => Error($"{name} is not {type}.", $"Make it {type}.");
+
+    /// <summary>For half a surrogate pair (<c>"\uD800"</c>): the parser accepts it, and only reading the text throws.</summary>
+    private ConfigException NotText(string name) => Error($"{name} is not valid text.", "Correct the \\u escape.");
 
     private ConfigException Error(string message, string fix) =>
         new(new ConfigError(_source.Name, _path, $"{_source}: {message}", fix));
