@@ -848,7 +848,7 @@ public sealed class AlProjectWorkspaceTests : IDisposable
         Assert.Equal(ProjectConflictKind.DuplicateAppId, refused.Kind);
         Assert.Equal([loaded.ProjectPath], refused.LoadedProjectPaths);
         Assert.Contains(
-            $"{loaded.ProjectPath}, which is loaded already but no longer holds an app.json.",
+            $"{loaded.ProjectPath}, which is loaded already. No app.json can be found there any more",
             refused.Message, StringComparison.Ordinal);
         Assert.Contains("renamed or moved", refused.Message, StringComparison.Ordinal);
         Assert.EndsWith($"restart the server to load the project from {moved}.", refused.Message, StringComparison.Ordinal);

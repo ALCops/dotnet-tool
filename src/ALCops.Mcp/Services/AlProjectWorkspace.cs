@@ -339,10 +339,10 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
         return File.Exists(loadedAppJson)
             ? $". Two projects with one app ID cannot be loaded together. If they are two folders, change the id in " +
               $"{Path.Combine(folder, "app.json")} or in {loadedAppJson}, or restart the server to use this folder instead. " +
-              $"If {folder} is the same folder under another path (a link, junction, mapped drive, UNC path or short name), " +
+              $"If {folder} is the same folder under another path (a link, junction, mapped drive or UNC path), " +
               $"nothing is wrong with app.json: use {loaded}."
-            : $" but no longer holds an app.json. It was probably renamed or moved: restart the server to load the project " +
-              $"from {folder}.";
+            : $". No app.json can be found there any more, so it was probably renamed or moved: restart the server to load " +
+              $"the project from {folder}.";
     }
 
     /// <summary>
