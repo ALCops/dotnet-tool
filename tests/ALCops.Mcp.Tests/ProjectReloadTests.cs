@@ -672,6 +672,60 @@ public sealed class ProjectReloadTests : IDisposable
         Assert.Empty(await DiagnosticsAsync(await LoadAsync(project)));
     }
 
+    // --- Folders that differ only in case (#155) -------------------------------------------------
+
+    private const string FoldersInTwoCasings =
+        """
+        {
+          "al.packageCachePath": ["./packages", "./PACKAGES", "packages"],
+          "al.assemblyProbingPaths": ["./probing", "./PROBING", "probing"]
+        }
+        """;
+
+    [CaseSensitivityFact(caseSensitive: false)]
+    public async Task FoldersThatDifferOnlyInCase_AreOneWhereTheFileSystemIgnoresCase()
+    {
+        var project = CreateProjectWithFoldersInTwoCasings();
+
+        var loaded = (await LoadAsync(project)).GetProject();
+
+        Assert.Equal([Path.Combine(project, "packages")], loaded.PackageCachePaths);
+        Assert.Equal([Path.Combine(project, "probing")], loaded.AssemblyProbingPaths);
+    }
+
+    [CaseSensitivityFact(caseSensitive: true)]
+    public async Task FoldersThatDifferOnlyInCase_AreBothSearchedWhereTheFileSystemIsCaseSensitive()
+    {
+        var project = CreateProjectWithFoldersInTwoCasings();
+
+        var loaded = (await LoadAsync(project)).GetProject();
+
+        Assert.Equal([Path.Combine(project, "packages"), Path.Combine(project, "PACKAGES")], loaded.PackageCachePaths);
+        Assert.Equal([Path.Combine(project, "probing"), Path.Combine(project, "PROBING")], loaded.AssemblyProbingPaths);
+    }
+
+    [CaseSensitivityFact(caseSensitive: true)]
+    public async Task APackageAddedToACacheThatDiffersOnlyInCase_IsAChangeWhereTheFileSystemIsCaseSensitive()
+    {
+        var project = CreateProjectWithFoldersInTwoCasings();
+        var session = await LoadAsync(project);
+        var before = session.Inputs;
+
+        await File.WriteAllTextAsync(Path.Combine(project, "PACKAGES", "some.app"), "", _cts.Token);
+        await LoadAsync(project);
+
+        Assert.Equal(["package cache"], session.Inputs.ChangesSince(before));
+    }
+
+    private string CreateProjectWithFoldersInTwoCasings()
+    {
+        var project = CopyFixture("MinimalProject");
+        Directory.CreateDirectory(Path.Combine(project, "packages"));
+        Directory.CreateDirectory(Path.Combine(project, "PACKAGES"));
+        AlProjectWorkspaceTests.WriteSettings(project, FoldersInTwoCasings);
+        return project;
+    }
+
     // --- Nothing changed -------------------------------------------------------------------------
 
     /// <summary>Also when the files were saved again with the same content, as a git checkout does.</summary>
