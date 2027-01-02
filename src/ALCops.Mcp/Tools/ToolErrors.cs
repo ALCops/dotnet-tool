@@ -1,8 +1,9 @@
 using System.Text.Json;
 using ALCops.Mcp.Models;
+using ALCops.Mcp.Services;
 using ModelContextProtocol.Protocol;
 
-namespace ALCops.Mcp.Services;
+namespace ALCops.Mcp.Tools;
 
 /// <summary>
 /// The only place a native tool error is built. Every result has <see cref="CallToolResult.IsError"/>

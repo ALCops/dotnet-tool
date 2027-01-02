@@ -23,10 +23,6 @@ public sealed class EngineBoundaryTests
         ["ALCops.Mcp.Services.CompileDiagnosticsParser"] =
             "Only Parse(CallToolResult) references the SDK. WP05 moves that overload to the host, WP07 removes the " +
             "almcp parsing, the rest stays in the engine.",
-        ["ALCops.Mcp.Services.ToolErrors"] =
-            "Builds the CallToolResult of a failed call. WP05 moves it to the host, where it translates engine errors.",
-        ["ALCops.Mcp.Services.ToolResults"] =
-            "Builds the CallToolResult of a successful call. WP05 moves it to the host.",
     };
 
     [Fact]

@@ -1,6 +1,6 @@
 using System.Text.Json;
 using ALCops.Mcp.Models;
-using ALCops.Mcp.Services;
+using ALCops.Mcp.Tools;
 using ModelContextProtocol.Protocol;
 using Xunit;
 
