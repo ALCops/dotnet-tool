@@ -113,7 +113,10 @@ internal sealed class ProjectInputs
 
         // One that appeared locked counts as missing only while the lookup still ends at the file that was used before, so
         // that it changes nothing. Otherwise the lookup stops at the locked one, as the compiler's does.
-        if (appearedLocked is { } index && !ProjectScope.PathComparer.Equals(propsFile?.Path, previous?._props?.File.Path))
+        // A file that could not be read before was not used, so it does not count.
+        var endedAt = previous?._props?.File;
+        if (appearedLocked is { } index
+            && (endedAt is { IsUnreadable: true } || !ProjectScope.PathComparer.Equals(propsFile?.Path, endedAt?.Path)))
         {
             propsFile = files[index] with { IsUnreadable = true };
             files.Count = index;
