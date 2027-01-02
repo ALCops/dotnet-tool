@@ -33,6 +33,13 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
     private readonly Dictionary<ProjectId, IReadOnlyList<SymbolReferenceSpecification>> _declaredReferences = [];
 
     /// <summary>
+    /// The projects in the order in which they were added: <see cref="WithLoadedDependencies"/>. The solution does not
+    /// keep that order, because a reloaded project becomes its last one. Read and written inside
+    /// <see cref="_solutionLock"/>; whatever removes a project for good has to remove it here too.
+    /// </summary>
+    private readonly List<ProjectId> _addOrder = [];
+
+    /// <summary>
     /// Per project what the compiler reported when it loaded the references, and which of that is about a dependency.
     /// Written inside <see cref="_symbolGate"/>.
     /// </summary>
@@ -110,6 +117,7 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
         {
             ThrowIfConflicting(projectInfo, "load");
             OnProjectAdded(projectInfo);
+            _addOrder.Add(projectInfo.Id);
         }
     }
 
@@ -404,10 +412,12 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
     /// The compiler loads them on first use, through one loader for the whole workspace that is pointed
     /// at one project's package cache at a time. Two projects that load at the same moment can therefore
     /// look in each other's cache, and a package missed that way stays missing. So the load happens here,
-    /// one project at a time; later compilations of the project reuse what it found. The lookup loads the
-    /// references of the loaded projects it depends on as well. <paramref name="project"/> can be from before a reload:
-    /// the loader takes the package caches from the current solution and not from the snapshot, so that the old ones are
-    /// not read again.
+    /// one project at a time; later compilations of the project reuse what it found. The packages of the loaded
+    /// projects it depends on load with it, project by project in the order in which they were added to the workspace. A
+    /// reload keeps a project's place in that order. A project loads completely, with the projects it references, before
+    /// the next one.
+    /// <paramref name="project"/> can be from before a reload: the loader takes the package caches from the current
+    /// solution and not from the snapshot, so that the old ones are not read again.
     /// </para>
     /// <para>
     /// The first compilation of a project logs the dependencies that could not be loaded, for that project and for
@@ -422,16 +432,25 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
             var compilation = await project.GetCompilationAsync(ct)
                 ?? throw new InvalidOperationException($"Failed to get the compilation of {project.Name}.");
 
-            // Any lookup across modules loads the references; the name does not have to exist.
-            _ = compilation.GetApplicationObjectTypeSymbolsByNameAcrossModulesAndNamespaces(SymbolKind.Table, "");
-
-            // That load cannot be cancelled and is not repeated, so what it reported is recorded before the token counts.
-            RecordLoadFailures(project, compilation);
-            foreach (var dependency in LoadedDependencies(project))
+            // The shared loader keeps what the first project finds or misses, so the order decides what the others get
+            // (F13). This is the order in which almcp compiles the projects (D30). The loads cannot be cancelled and are
+            // not repeated, so what they reported is recorded before the token counts.
+            foreach (var loaded in WithLoadedDependencies(project))
             {
-                // The compilation that the project references, so this compiles nothing again.
-                if (await dependency.GetCompilationAsync(CancellationToken.None) is { } referenced)
-                    RecordLoadFailures(dependency, referenced);
+                // The compilations that the project references, so this compiles nothing again.
+                if (await loaded.GetCompilationAsync(CancellationToken.None) is not { } referenced)
+                    continue;
+
+                // Asking for the load errors of a project loads its own packages. That comes first, because the lookup
+                // starts with the projects it references (#142).
+                RecordLoadFailures(loaded, referenced);
+
+                // On 30.x a project with a project reference gets its module symbols from a second reference manager,
+                // which knows the referenced modules and loads packages too. Asking for load errors does not load that
+                // one; a lookup across modules does, for the projects it references too. It happens here and not after
+                // the loop, so that the project does not find the packages of the next one. The name does not have to
+                // exist.
+                _ = referenced.GetApplicationObjectTypeSymbolsByNameAcrossModulesAndNamespaces(SymbolKind.Table, "");
             }
 
             ct.ThrowIfCancellationRequested();
@@ -469,6 +488,16 @@ internal sealed class AlProjectWorkspace : FileBasedWorkspace
             .GetProjectsThatThisProjectTransitivelyDependsOn(project.Id)
             .Select(id => project.Solution.GetProject(id)!)
             .OrderBy(dependency => dependency.FilePath, StringComparer.Ordinal);
+
+    /// <summary>
+    /// <paramref name="project"/> and the loaded projects that it depends on, in the order in which they were added to
+    /// the workspace, whether or not they were reloaded since.
+    /// </summary>
+    private IReadOnlyList<Project> WithLoadedDependencies(Project project)
+    {
+        lock (_solutionLock)
+            return [.. LoadedDependencies(project).Append(project).OrderBy(p => _addOrder.IndexOf(p.Id))];
+    }
 
     /// <summary>
     /// Decides and logs once per load what failed. A later compilation has the errors of the load it reuses, and the
