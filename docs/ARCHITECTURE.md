@@ -118,7 +118,7 @@ Rules:
 - A folder's own `.vscode/settings.json` inside a workspace isn't read. Projects that need different settings use `--config`.
 - Missing or invalid config stops startup with a message that names the fix. The effective config of every project is logged.
 
-The `--config` file, version 1 ([D31](adr/0031-version-1-of-the-config-file-has-five-settings-per-project.md)). Its JSON schema, [`alcops-config.v1.json`](../src/ALCops/schemas/alcops-config.v1.json), is published with the package (D23). Project keys resolve against the config file's folder, and the paths inside a project against that project's folder, as in VS Code. `version` and `projects` are required, `$schema` and the five settings are optional, and an unknown key is an error:
+The `--config` file, version 1 ([D31](adr/0031-version-1-of-the-config-file-has-five-settings-per-project.md)). Its JSON schema, [`alcops-config.v1.json`](../src/ALCops/schemas/alcops-config.v1.json), is published with the package (D23). An editor finds it through `$schema` only when that names a copy of the file, as in the example. Project keys resolve against the config file's folder, and the paths inside a project against that project's folder, as in VS Code. `version` and `projects` are required, `$schema` and the five settings are optional, and an unknown key is an error:
 
 ```json
 {

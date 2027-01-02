@@ -9,7 +9,7 @@
 - **Consequences:** a repository with several projects and one shared configuration repeats it per project in the file, or uses `--settingspath` or `--workspacefile`, which apply to all projects. The details of the format:
   - `version` and `projects` are required, and `projects` may be empty, because the server may start without projects (D24). `$schema` is for editors; the tool does not use it.
   - A project key resolves against the folder of the config file, and the paths inside a project against that project's folder (D9).
-  - `codeAnalyzers`, `packageCachePaths` and `assemblyProbingPaths` are arrays of strings. A `codeAnalyzers` entry is a spec as in `al.codeAnalyzers`, so `${CodeCop}`-style variables and `${analyzerFolder}` are allowed. Every setting is optional.
+  - `codeAnalyzers`, `packageCachePaths` and `assemblyProbingPaths` are arrays of strings. A `codeAnalyzers` entry is a spec as in `al.codeAnalyzers`, so `${CodeCop}`-style variables and `${analyzerFolder}` are allowed. Every setting is optional. An omitted `enableExternalRulesets` is true, as in almcp; any other omitted setting is not set by the file.
   - The JSON schema, draft 2020-12, is [`src/ALCops/schemas/alcops-config.v1.json`](../../src/ALCops/schemas/alcops-config.v1.json). It ships in the package as `schemas/alcops-config.v1.json`, and a snapshot test pins it. A new version of the format is a new file.
   - Because unknown keys are an error, a file that uses a field of a later 1.x is refused by an older tool. A host that writes such a field has to require that tool version (D18).
   - The reader is WP06.2 ([#176](https://github.com/ALCops/dotnet-tool/issues/176)) and the option WP06.3 ([#177](https://github.com/ALCops/dotnet-tool/issues/177)).
