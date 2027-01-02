@@ -6,7 +6,7 @@ namespace ALCops.Mcp.Tests.Contracts;
 /// <summary>
 /// Pins the published JSON schema of the <c>--config</c> file, version 1 (D31). The test project copies the file that
 /// the package ships to its output. No JSON schema validator is referenced, so these tests look at the schema itself;
-/// that documents are accepted and refused as it says is tested with the reader (WP06.2).
+/// that documents are accepted and refused as it says is tested with the reader, in <c>ConfigErrorTests</c>.
 /// </summary>
 public sealed class ConfigSchemaTests
 {
