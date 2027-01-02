@@ -1,7 +1,7 @@
 using System.Text.Json;
 using ModelContextProtocol.Protocol;
 
-namespace ALCops.Mcp.Services;
+namespace ALCops.Mcp.Tools;
 
 /// <summary>
 /// Success results of the native tools. Errors go through <see cref="ToolErrors"/> only.

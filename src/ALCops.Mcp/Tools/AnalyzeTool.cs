@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Text.Json;
 using ALCops.Mcp.Models;
+using ALCops.Mcp.Proxy;
 using ALCops.Mcp.Services;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
@@ -117,7 +118,7 @@ public sealed class AnalyzeTool
             if (result.IsError == true)
                 return MapProxyFailure(result);
 
-            var (raw, message, succeeded) = CompileDiagnosticsParser.Parse(result);
+            var (raw, message, succeeded) = CompileResultReader.Parse(result);
             warnings.AddRange(CompileDiagnosticsParser.ExtractWarnings(message));
 
             var enriched = CompileDiagnosticsParser.Enrich(raw, resolvedAnalyzers.GetCopName, resolvedAnalyzers.HasCodeFix, Path.GetFullPath);

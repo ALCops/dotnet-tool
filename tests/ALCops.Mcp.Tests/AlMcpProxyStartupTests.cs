@@ -3,6 +3,7 @@ using System.IO.Pipelines;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
+using ALCops.Mcp.Proxy;
 using ALCops.Mcp.Services;
 using Microsoft.Extensions.Logging.Abstractions;
 using ModelContextProtocol.Server;
@@ -140,7 +141,7 @@ public sealed class AlMcpProxyStartupTests : IDisposable
                 "al_compile", Args(new { options = new { onlyErrors = false } }), Cts.Token);
 
             Assert.NotEqual(true, result.IsError);
-            Assert.DoesNotContain(CompileDiagnosticsParser.Parse(result).Diagnostics, d => d.Severity == "Error");
+            Assert.DoesNotContain(CompileResultReader.Parse(result).Diagnostics, d => d.Severity == "Error");
         }
         finally
         {

@@ -1,7 +1,7 @@
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
-namespace ALCops.Mcp.Services;
+namespace ALCops.Mcp.Proxy;
 
 #pragma warning disable CA1001 // StopAsync disposes _cts, once it is cancelled.
 internal sealed class AlMcpProxyStartup : IHostedService

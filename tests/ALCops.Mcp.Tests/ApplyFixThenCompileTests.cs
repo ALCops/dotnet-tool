@@ -1,4 +1,5 @@
 using System.Text.Json;
+using ALCops.Mcp.Proxy;
 using ALCops.Mcp.Services;
 using ALCops.Mcp.Tools;
 using ModelContextProtocol.Protocol;
@@ -58,7 +59,7 @@ public sealed class ApplyFixThenCompileTests(ApplyFixAlMcpFixture fixture, ITest
             output.WriteLine($"  [log] {logLine}");
 
         Assert.False(before.IsError == true, $"al_compile failed before the fix.\n{beforeText}");
-        var beforeDiagnostics = CompileDiagnosticsParser.Parse(before).Diagnostics;
+        var beforeDiagnostics = CompileResultReader.Parse(before).Diagnostics;
         Assert.Single(beforeDiagnostics, d => d.Code == FixedCompile.FixedRule);
         Assert.Single(beforeDiagnostics, FixedCompile.IsSurvivor);
         // An analyzer that throws: a dependency missing from almcp's --codeanalyzers list (#71).
@@ -98,7 +99,7 @@ public sealed class ApplyFixThenCompileTests(ApplyFixAlMcpFixture fixture, ITest
             // A failed call is not a stale compile: retrying would only hide it.
             Assert.False(after.IsError == true, $"al_compile failed on attempt {attempt} after the fix.\n{afterText}");
 
-            problem = FixedCompile.Problem(CompileDiagnosticsParser.Parse(after).Diagnostics);
+            problem = FixedCompile.Problem(CompileResultReader.Parse(after).Diagnostics);
             output.WriteLine($"=== al_compile AFTER fix, attempt {attempt}: {problem ?? "fixed"} ===");
             if (problem is null)
                 break;

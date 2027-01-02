@@ -1,4 +1,3 @@
-using ALCops.Mcp.Services;
 using Xunit;
 
 namespace ALCops.Mcp.Tests.Contracts;

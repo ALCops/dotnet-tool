@@ -1,7 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using ALCops.Mcp.Models;
-using ModelContextProtocol.Protocol;
 
 namespace ALCops.Mcp.Services;
 
@@ -21,29 +20,6 @@ public sealed record AnalyzeFilter(
 public static partial class CompileDiagnosticsParser
 {
     private static readonly JsonSerializerOptions ParseOptions = new() { PropertyNameCaseInsensitive = true };
-
-    public static (IReadOnlyList<RawCompileDiagnostic> Diagnostics, string? Message, bool Succeeded) Parse(CallToolResult result)
-    {
-        if (result.StructuredContent is JsonElement structured)
-            return Parse(structured.GetRawText());
-
-        foreach (var block in result.Content.OfType<TextContentBlock>())
-        {
-            var text = block.Text?.Trim();
-            if (text is not null && text.StartsWith('{'))
-            {
-                try
-                {
-                    return Parse(text);
-                }
-                catch (JsonException) { }
-            }
-        }
-
-        var preview = string.Join('\n', result.Content.OfType<TextContentBlock>().Select(b => b.Text));
-        if (preview.Length > 200) preview = preview[..200];
-        throw new InvalidOperationException($"almcp returned no JSON payload for al_compile: {preview}");
-    }
 
     public static (IReadOnlyList<RawCompileDiagnostic> Diagnostics, string? Message, bool Succeeded) Parse(string json)
     {

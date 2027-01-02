@@ -2,13 +2,14 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Text.Json;
+using ALCops.Mcp.Services;
 using Microsoft.Extensions.Logging;
 using ModelContextProtocol;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
-namespace ALCops.Mcp.Services;
+namespace ALCops.Mcp.Proxy;
 
 public sealed class AlMcpProxy : IAsyncDisposable
 {

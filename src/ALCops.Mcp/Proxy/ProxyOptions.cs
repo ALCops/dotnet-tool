@@ -1,4 +1,4 @@
-namespace ALCops.Mcp.Services;
+namespace ALCops.Mcp.Proxy;
 
 /// <summary>
 /// The server's own CLI surface, plus the args it forwards verbatim to the child <c>almcp</c>.
