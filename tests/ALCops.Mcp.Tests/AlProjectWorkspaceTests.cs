@@ -1446,8 +1446,8 @@ public sealed class AlProjectWorkspaceTests : IDisposable
     }
 
     /// <summary>
-    /// The same after the first compilation: new packages in the cache of the dependency make the shared loader forget the
-    /// old ones, and the dependency is the first to load them again.
+    /// A reload after the first compilation keeps the place of the dependency too: new packages in its cache make the
+    /// shared loader forget the old ones, and the dependency is the first to load them again.
     /// </summary>
     [AlCompilerFact]
     public async Task ADependencyReloadedForItsPackages_KeepsItsPlaceBeforeAConsumerWithAnOlderPackage()
@@ -1486,8 +1486,9 @@ public sealed class AlProjectWorkspaceTests : IDisposable
         AssertGap(
             today: [ProcedureOfTheNewerVersion],
             await DiagnosticsAsync(await LoadAsync(dependencyPath)),
-            parity: "no diagnostic, because the project's own package cache has the version with the procedure. almcp 30.x reports " +
-                "nothing in this load order either, and never reads app.json or a package again (F15).");
+            parity: "no diagnostic, because the project's own package cache has the version with the procedure. almcp 30.0.47 " +
+                "reports nothing either when it loads the two in this order (measured), and by its source it never reads " +
+                "app.json or a package again, so it should stay clean after these edits (F15, not measured).");
     }
 
     /// <summary>
@@ -1509,8 +1510,10 @@ public sealed class AlProjectWorkspaceTests : IDisposable
         AssertGap(
             today: [],
             await DiagnosticsAsync(dependency),
-            parity: $"[{string.Join("; ", s_dependencyWithoutPackages.AsEnumerable())}], because the project has no packages. almcp 30.x " +
-                $"keeps these errors, and the [{TableOfThePackage}] of the consumer, because it never reads app.json again (F15).");
+            parity: $"[{string.Join("; ", s_dependencyWithoutPackages.AsEnumerable())}], because the project has no packages. " +
+                $"almcp 30.0.47 reports these errors, and the [{TableOfThePackage}] of the consumer, when it loads the two in " +
+                "this order (measured); that it keeps them after this edit follows from its source, which never reads " +
+                "app.json again (F15, not measured).");
     }
 
     // --- Plumbing --------------------------------------------------------------------------------
