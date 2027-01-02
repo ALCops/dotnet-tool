@@ -118,10 +118,12 @@ Rules:
 - A folder's own `.vscode/settings.json` inside a workspace isn't read. Projects that need different settings use `--config`.
 - Missing or invalid config stops startup with a message that names the fix. The effective config of every project is logged.
 
-Outline of the `--config` file. The schema is versioned and published with the package (D23); project keys resolve against the config file's folder, and the paths inside a project against that project's folder, as in VS Code. The fields are settled when WP06 starts (open question 1):
+The `--config` file, version 1 ([D31](adr/0031-version-1-of-the-config-file-has-five-settings-per-project.md)). Its JSON schema, [`alcops-config.v1.json`](../src/ALCops/schemas/alcops-config.v1.json), is published with the package (D23). Project keys resolve against the config file's folder, and the paths inside a project against that project's folder, as in VS Code. `version` and `projects` are required, `$schema` and the five settings are optional, and an unknown key is an error:
 
 ```json
 {
+  "$schema": "./alcops-config.v1.json",
+  "version": 1,
   "projects": {
     "C:/repo/App": {
       "codeAnalyzers": ["${CodeCop}", "${analyzerFolder}ALCops.LinterCop.dll"],
@@ -170,7 +172,7 @@ Carried over from 0.x: one error envelope `{ error, message, reason?, candidates
 
 Changes in 1.0:
 
-- `add_project` registers a folder containing app.json while the server runs, and the server may start with no projects ([D24](adr/0024-projects-are-named-never-scanned-and-may-be-added-at-runtime.md)).
+- `add_project` registers a folder containing app.json while the server runs, and the server may start with no projects ([D24](adr/0024-projects-are-named-never-scanned-and-may-be-added-at-runtime.md)). A dependency cycle or a second folder with the app ID of a loaded project is `Invalid`, and nothing changes ([D32](adr/0032-add-project-refuses-a-dependency-cycle-and-a-duplicate-app-id.md)).
 - `analyze` runs inside the tool ([D13](adr/0013-analyze-runs-inside-the-tool.md)) and covers all known projects when it has no scope. Its result is the document of [D26](adr/0026-analyze-takes-files-and-returns-one-document-for-all-projects.md): `toolVersion`, `summary`, `count`, `totalCount`, `truncated`, `projects[]`, and one flat `diagnostics[]` with `project` and `helpUri` on every row; `limit` 0 means unlimited, and the default stays 500.
 - `analyzers` is the filter on both `analyze` and `list_rules`, and `hasFix` the field on both; a filter value that looks like an analyzer spec is `Invalid` with guidance ([D27](adr/0027-al-style-option-names-and-one-name-per-concept.md)).
 - The fix tools and `list_rules` have no `analyzers` configuration parameter ([D10](adr/0010-the-per-call-analyzers-parameter-is-removed.md)).
@@ -281,7 +283,7 @@ The user-facing guide is `docs/migration.md` (WP12, [D20](adr/0020-breaking-chan
 
 Settled on 2026-12-30: option spelling (D27), exit codes and the text format (D25), and one name for the analyzer filter (D27). Each remaining question becomes an issue labeled `decision` once the repository exists, and is decided when the work package that owns it starts.
 
-1. The fields of the `--config` schema; the principle is settled in section 5. Owner: WP06. Recommended: the outline of section 5 as version 1, with a top-level `version` and `$schema`, the project keys and the five settings only; anything else waits for a consumer.
+1. The fields of the `--config` schema: taken by the loop as [D31](adr/0031-version-1-of-the-config-file-has-five-settings-per-project.md), awaiting review in [#182](https://github.com/ALCops/dotnet-tool/issues/182).
 2. The version policy of the edit host protocol: how a host and the tool negotiate, and what a version bump means. Owner: WP09. Recommended: one integer `protocolVersion` in the handshake; the tool implements exactly one version and the extension declares the range it accepts; a bump is a breaking change of the host contract, so a major release.
 3. The fixtures and symbols for the build-parity tests in CI: taken by the loop as [D28](adr/0028-parity-fixtures-declare-dependencies-and-ci-downloads-symbols.md), awaiting review in [#119](https://github.com/ALCops/dotnet-tool/issues/119).
 4. The performance budget for `analyze`, and whether the result cache of habit-hooks' R11 is needed. Owner: WP07. Recommended: 60 seconds for a cold `analyze` of a typical per-tenant extension and 5 minutes for the Base Application on a GitHub runner; the cache is added only when a measurement exceeds that.
