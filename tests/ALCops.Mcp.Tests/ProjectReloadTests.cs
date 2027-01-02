@@ -328,6 +328,73 @@ public sealed class ProjectReloadTests : IDisposable
         Assert.Equal("1.0.0.0", VersionOf(session));
     }
 
+    /// <summary>
+    /// The project folder had no file in the first load. Its new one takes the place of the one that was used, which is
+    /// gone, so there is no text to go on with. The lookup stops there and does not go on to the next one above.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task APropsFileMovedDownAndLocked_FailsTheCallAndIsNotReplacedByTheOneAbove(bool hasOneAbove)
+    {
+        var (project, parent, nearest) = await CopyWithAPropsFileInTheParentAsync();
+        if (hasOneAbove)
+            await WritePropsAsync(Path.Combine(_root, PropsFile), "0.1.0.0");
+        var session = await LoadAsync(project);
+        var solution = session.Workspace.CurrentSolution;
+        File.Move(parent, nearest);
+
+        using (Lock(nearest))
+        {
+            for (var call = 0; call < 2; call++)
+            {
+                var failure = await Assert.ThrowsAsync<JsonException>(() => LoadAsync(project));
+                Assert.Equal($"{nearest} cannot be used: it cannot be read", failure.Message);
+            }
+        }
+
+        Assert.Same(solution, session.Workspace.CurrentSolution);
+        Assert.Equal("1.0.0.0", VersionOf(session));
+    }
+
+    [Fact]
+    public async Task APropsFileMovedDownAndLocked_IsUsedByTheNextCallAfterTheLock()
+    {
+        var (project, parent, nearest) = await CopyWithAPropsFileInTheParentAsync();
+        await WritePropsAsync(Path.Combine(_root, PropsFile), "0.1.0.0");
+        var session = await LoadAsync(project);
+        File.Delete(parent);
+        await WritePropsAsync(nearest, "2.0.0.0");
+        using (Lock(nearest))
+            await Assert.ThrowsAsync<JsonException>(() => LoadAsync(project));
+
+        await LoadAsync(project);
+        Assert.Equal("2.0.0.0", VersionOf(session));
+    }
+
+    /// <summary>
+    /// No file was used before, so the locked one takes nothing away and no call fails. The new one above it is not used.
+    /// </summary>
+    [Fact]
+    public async Task APropsFileThatAppearsLockedTogetherWithOneAbove_LeavesTheProjectUntilTheLockIsGone()
+    {
+        var (project, parent, nearest) = await CopyWithAPropsFileInTheParentAsync();
+        File.Delete(parent);
+        var session = await LoadAsync(project);
+        var solution = session.Workspace.CurrentSolution;
+        await WritePropsAsync(parent, "1.0.0.0");
+        await WritePropsAsync(nearest, "2.0.0.0");
+
+        using (Lock(nearest))
+        {
+            for (var call = 0; call < 2; call++)
+                Assert.Same(solution, (await LoadAsync(project)).Workspace.CurrentSolution);
+        }
+
+        await LoadAsync(project);
+        Assert.Equal("2.0.0.0", VersionOf(session));
+    }
+
     // --- The references between loaded projects --------------------------------------------------
 
     /// <summary>
@@ -1136,6 +1203,14 @@ public sealed class ProjectReloadTests : IDisposable
         await WritePropsAsync(Path.Combine(Path.GetDirectoryName(project)!, PropsFile), "1.0.0.0");
         await WritePropsAsync(nearest, "2.0.0.0");
         return (project, nearest);
+    }
+
+    /// <summary>A project that takes its version from the props file in the folder above it, 1.0.0.0, and has none of its own.</summary>
+    private async Task<(string Project, string Parent, string Nearest)> CopyWithAPropsFileInTheParentAsync()
+    {
+        var (project, nearest) = await CopyWithTwoPropsFilesAsync();
+        File.Delete(nearest);
+        return (project, Path.Combine(Path.GetDirectoryName(project)!, PropsFile), nearest);
     }
 
     private static string VersionOf(ProjectSession session) => session.GetProject().ProjectDefinition!.Version.ToString();

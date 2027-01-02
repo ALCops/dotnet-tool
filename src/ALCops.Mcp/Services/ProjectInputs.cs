@@ -27,8 +27,8 @@ internal sealed class ProjectInputs
 
     /// <summary>
     /// Stamp and text are null when the file does not exist. Also when it could not be read, so that the next call
-    /// tries again; <paramref name="IsUnreadable"/> tells a file that could not be read, and was no input before, from
-    /// one that does not exist. The path is absolute.
+    /// tries again; <paramref name="IsUnreadable"/> tells a file that could not be read, and of which no earlier text can
+    /// be used, from one that does not exist. The path is absolute.
     /// </summary>
     private sealed record InputFile(string Path, FileStamp? Stamp, string? Text, bool IsUnreadable = false);
 
@@ -75,7 +75,7 @@ internal sealed class ProjectInputs
     /// <summary>
     /// The Directory.App.Props.json that the compiler fills app.json in from, or null: the first one from the project
     /// folder upward. The compiler gets this text and does not look for the file again. Also null when that first one
-    /// could not be read and was no input before: the compiler does not go on to the one above it either.
+    /// could not be read and there is no earlier text to go on with: the compiler does not go on to the one above it either.
     /// </summary>
     public (string Path, string Text)? Props => _props?.File is { Text: { } text } file ? (file.Path, text) : null;
 
@@ -85,8 +85,8 @@ internal sealed class ProjectInputs
     /// <summary>
     /// The inputs of the project as they are now. Returns <paramref name="previous"/> itself when every file still has
     /// the stamp it had then; only a file with another stamp is read, and parsed. A file that cannot be read is as it was
-    /// in <paramref name="previous"/>, if it was an input then. Call it before the project is read, so that a write in
-    /// between is seen as a change by the next call.
+    /// in <paramref name="previous"/>, if it was an input then; a props file that was missing then only as long as the one
+    /// that was used is still there. Call it before the project is read, so that a write in between is seen as a change by the next call.
     /// </summary>
     public static async Task<ProjectInputs> ReadAsync(string projectPath, ProjectInputs? previous, CancellationToken ct)
     {
@@ -101,11 +101,23 @@ internal sealed class ProjectInputs
 
         // The missing ones are inputs as well: one that appears takes the place of the one above it.
         InputFile? propsFile = null;
+        int? appearedLocked = null;
         for (var folder = projectPath; propsFile is null && !string.IsNullOrEmpty(folder); folder = Path.GetDirectoryName(folder))
         {
-            var file = await AddAsync(Path.Combine(folder, PropsFileName));
+            var (file, isLocked) = await AddAsync(Path.Combine(folder, PropsFileName));
             if (file.Text is not null || file.IsUnreadable)
                 propsFile = file;
+            else if (isLocked)
+                appearedLocked ??= files.Count - 1;
+        }
+
+        // One that appeared locked counts as missing only as long as the file that was used is still there, so that the
+        // project stays as it was. Without that file the lookup stops at the locked one, as the compiler's does.
+        if (appearedLocked is { } index && !ProjectScope.PathComparer.Equals(propsFile?.Path, previous?._props?.File.Path))
+        {
+            propsFile = files[index] with { IsUnreadable = true };
+            files.Count = index;
+            files.Add(propsFile);
         }
 
         var settingsFile = Find(files, ProjectAnalyzerResolver.GetVsCodeSettingsPath(projectPath))!;
@@ -118,16 +130,18 @@ internal sealed class ProjectInputs
                 ? previous
                 : new ProjectInputs(projectPath, files.ToImmutable(), settings, props, packages);
 
-        async Task<InputFile> AddAsync(string path)
+        // IsLocked: the file exists and could not be read now, whatever the input says.
+        async Task<(InputFile File, bool IsLocked)> AddAsync(string path)
         {
             var known = previous is null ? null : Find(previous._files, path);
             var stamp = FileStamp.OfExisting(path);
-            var file = stamp is null ? new InputFile(path, null, null)
+            var read = stamp is null ? new InputFile(path, null, null)
                 : known is not null && known.Stamp == stamp ? known
                 : await ProjectSession.TryReadAsync(path, ct) is { } text ? new InputFile(path, stamp, text)
-                : known ?? new InputFile(path, null, null, IsUnreadable: true);
+                : null;
+            var file = read ?? known ?? new InputFile(path, null, null, IsUnreadable: true);
             files.Add(file);
-            return file;
+            return (file, read is null);
         }
     }
 
